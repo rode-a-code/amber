@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">sayEmber</string>
-    <string name="accessibility_label">sayEmber Dictation</string>
+    <string name="app_name">sayEmber Rode</string>
+    <string name="accessibility_label">sayEmber Rode Dictation</string>
     <string name="accessibility_summary">Bubble for dictating and inserting text in any app</string>
     <!-- Voice commands are out of the build (Features.VOICE_COMMANDS), so this says nothing of
          them. With them back, the part on what the service does and reads for a command

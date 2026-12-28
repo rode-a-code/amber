@@ -15,6 +15,7 @@ import app.amethyst.Graph
 import app.amethyst.R
 import app.amethyst.Texts
 import app.amethyst.accessibility.FieldEditor
+import app.amethyst.accessibility.TextInserter
 import app.amethyst.capture.AudioCapture
 import app.amethyst.capture.PhoneCall
 import app.amethyst.capture.MicForegroundService
@@ -80,6 +81,7 @@ import app.amethyst.core.engine.WaitProgress
 import app.amethyst.core.engine.sherpa.ParakeetEngine
 import app.amethyst.core.engine.whisper.WhisperCppEngine
 import app.amethyst.core.engine.whisper.WhisperModels
+import app.amethyst.core.insert.InputProbe
 import app.amethyst.core.insert.InputTarget
 import app.amethyst.core.insert.InsertionOutcome
 import app.amethyst.core.insert.TargetCheck
@@ -194,6 +196,22 @@ class DictationController(
      * found again by it when Android has lost track of the focus by the time the text is ready.
      */
     private var startNode: AccessibilityNodeInfo? = null
+
+    /**
+     * The probe of the running dictation's start field, while it records and transcribes
+     * ([InputProbe]) - each run's own, with the trace its account goes into, so the end of an
+     * earlier run never writes into a newer one's. Stopped as soon as the words are there,
+     * by [cancel] and with the run; [pause] and [resume] go for it too. Null when none runs.
+     */
+    @Volatile
+    private var runProbe: RunProbe? = null
+
+    /** One run's input probe and the trace it reports into. */
+    private class RunProbe(val probe: InputProbe, val trace: RunTrace?) {
+        fun stop() {
+            probe.stop()?.let { trace?.probe = it }
+        }
+    }
 
     /** The app in front at the start: where a dictation started without a field may end. */
     private var startApp: String? = null
@@ -632,6 +650,8 @@ class DictationController(
      */
     fun cancel(keepRecording: Boolean = true): Boolean {
         handover.cancel()
+        // Its account goes into the run's trace while that is still this run's.
+        runProbe?.stop()
         // Under the lock [beginDelivery] takes: a cancel comes either before the words go in -
         // the recording kept, the insertion stopped there - or after, keeping nothing.
         val keptNow = synchronized(deliveryLock) {
@@ -765,6 +785,7 @@ class DictationController(
      */
     fun pause(): Boolean {
         if (!canPause || !recordingPause.pause(SystemClock.elapsedRealtime())) return false
+        runProbe?.probe?.pause()
         updateListening { it.copy(paused = true, amplitude = 0f) }
         Log.i(TAG, "recording paused")
         return true
@@ -773,6 +794,7 @@ class DictationController(
     /** Goes on recording after [pause], seamlessly: the text is what was said before and after. */
     fun resume(): Boolean {
         if (_state.value !is DictationState.Listening || !recordingPause.resume(SystemClock.elapsedRealtime())) return false
+        runProbe?.probe?.resume()
         updateListening { it.copy(paused = false) }
         Log.i(TAG, "recording resumed")
         return true
@@ -907,6 +929,8 @@ class DictationController(
         var openedEngine: SttEngine? = null
         // This run's recording on disk, while the history is on ([SpoolWriter]); only a recording run's.
         var spool: SpoolWriter.Run? = null
+        // This run's probe of its start field; stopped by its end at the latest.
+        var probe: RunProbe? = null
         try {
             val routing = graph.engineFor(runPackage)
             runRouting = routing
@@ -953,6 +977,12 @@ class DictationController(
             // blocks (its checks sleep) still ends with the words in: then the limit has
             // nothing left to do - no "timed out", no recording kept for a second insertion.
             var outcomeReported = false
+            // Only a dictation that records now: a command is not dictated into a field, and a
+            // kept recording recognized again has no field of its own this time.
+            if (_mode.value == RunMode.DICTATION && retry == null) probe = startInputProbe()
+            // A kept recording recognized again: its file on disk stays while this run uses it,
+            // for as long as an hour takes on the phone ([RecordingSpool.using]).
+            retry?.let { graph.spoolWriter.using(it) }
             val finished = withPausableTimeout(limit) {
                 val estimateKey = "${engineConfig.id}/${engineConfig.modelId}"
                 val transcript = when {
@@ -979,6 +1009,9 @@ class DictationController(
                     return@withPausableTimeout Unit
                 }
 
+                // The words are there: the field is about to be typed into, and the probe's
+                // account belongs in the trace the insertion is logged with.
+                probe?.stop()
                 if (_mode.value == RunMode.COMMAND) {
                     runCommand(transcript, appLabels)
                 } else {
@@ -1075,6 +1108,22 @@ class DictationController(
             }
             openedEngine?.let { runCatching { it.close() } }
             graph.scheduleModelRelease()
+            // A run that ended without words - failed, cancelled, timed out - stops its probe
+            // too, into its own trace only.
+            probe?.stop()
+            if (runProbe === probe) runProbe = null
+            retry?.let { graph.spoolWriter.released(it) }
+        }
+    }
+
+    /** The probe of this run's start field, started; see [runProbe]. Null without a field or a service. */
+    private fun startInputProbe(): RunProbe? {
+        val target = startTarget ?: return null
+        val service = graph.accessibilityService ?: return null
+        val probe = InputProbe(scope, Dispatchers.IO, SystemClock::elapsedRealtime) { TextInserter.probeInputMethod(service, target) }
+        return RunProbe(probe, trace).also {
+            runProbe = it
+            it.probe.start()
         }
     }
 

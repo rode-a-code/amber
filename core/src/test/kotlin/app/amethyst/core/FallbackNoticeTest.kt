@@ -16,6 +16,7 @@ class FallbackNoticeTest {
     private val down = SttFailure(Problem.ServiceDown(503), "HTTP 503", statusCode = 503)
     private val noCredit = SttFailure(Problem.NoCredit("Groq"), "HTTP 402", statusCode = 402)
     private val modelGone = SttFailure(Problem.ModelNotOnServer("whisper-large-v3", "Groq"), "HTTP 404", statusCode = 404)
+    private val tooLong = SttFailure(Problem.RecordingTooLong, "HTTP 413", statusCode = 413)
 
     private fun local(serverFailure: SttFailure?) =
         ReadyFallback.Outcome.Local(Transcript(text = "hello", engineId = "parakeet", trustLevel = TrustLevel.ON_DEVICE, latencyMs = 0), serverFailure)
@@ -43,6 +44,15 @@ class FallbackNoticeTest {
     fun `recognized elsewhere after a server that cannot serve`() {
         assertEquals(FallbackNotice.ServerRefused(noCredit.problem), FallbackNotice.afterFailure(noCredit, TrustLevel.CLOUD, recognizedOnPhone = true))
         assertEquals(FallbackNotice.ServerRefused(modelGone.problem), FallbackNotice.afterFailure(modelGone, TrustLevel.CLOUD, recognizedOnPhone = false))
+    }
+
+    @Test
+    fun `a recording too long for the server, recognized on the phone, is told as a takeover`() {
+        // Not what the server said: that would read as a failure, and the words are there.
+        assertEquals(FallbackNotice.RecordingTooLong, FallbackNotice.afterFailure(tooLong, TrustLevel.CLOUD, recognizedOnPhone = true))
+        assertEquals(FallbackNotice.RecordingTooLong, FallbackNotice.afterRace(local(tooLong), TrustLevel.CLOUD))
+        // Another server took it: what the server said stands, that one may refuse it too.
+        assertEquals(FallbackNotice.ServerRefused(Problem.RecordingTooLong), FallbackNotice.afterFailure(tooLong, TrustLevel.CLOUD, recognizedOnPhone = false))
     }
 
     @Test

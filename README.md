@@ -263,6 +263,17 @@ The version lives in `app/build.gradle.kts` (`versionName`, `versionCode`). A re
    `embersay-<version>.apk`; the notes say what changed in plain words, and give the APK's
    SHA-256 and the signer's fingerprint (see below), so a download can be checked.
 
+### The Rode fork
+
+The fork on the `rode` branch (sayEmber Rode, `com.embersay.rode`) counts its versions from 1.0.0,
+on 0.37.0: `versionCode` is `major * 10000 + minor * 100 + patch`, as `app/build.gradle.kts`
+says. It is released from WSL with `tools/rode-release.sh --notes <file> [--dry-run]`: the script
+builds the signed APK of the `rode` branch through `tools/rode-build.sh`, tags `v<versionName>`,
+pushes `rode` and the tag to the fork's repository and publishes the release there as latest,
+with the APK attached. Before building it refuses unless `gh` is installed and logged in, `rode`
+is committed, the version is higher than every `v*` tag and the notes file has text;
+`--dry-run` stops short of tagging, pushing and publishing.
+
 ## Verifying a release APK
 
 GitHub releases are signed with the GitHub release key, whose certificate is `CN=Amber` (made
@@ -271,6 +282,14 @@ before the rename). Its SHA-256 is:
 ```
 c3f69e720b6f195fc0b45dd538a0844e02c196e73b2909fc88d959be96d68e11
 ```
+
+Releases of the Rode fork are signed with its own key, whose SHA-256 is:
+
+```
+ffaa2fdf706764cf0cf6469dd3653bfe9ac976ea0aa718f1456fd34a1279cab2
+```
+
+The app tells the two apart by it: only the fork's key checks the fork's releases.
 
 Check an APK before installing it, with `apksigner` from the Android build-tools:
 
@@ -316,7 +335,8 @@ commit is the check across machines.
 
 A sayEmber from a GitHub release asks GitHub at most once a day, when its screen opens or its
 accessibility service starts, whether a newer release is out: one request for
-`https://api.github.com/repos/EinFabo/amber/releases/latest`, without an account or any ID.
+`https://api.github.com/repos/rode-a-code/amber/releases/latest` (the fork's repository, named
+once in `GithubReleases.kt`), without an account or any ID.
 GitHub sees the IP address, that sayEmber asks, and its version - nothing else is sent. A check
 that got no answer at all (offline, a timeout) is tried again after an hour. A newer
 release shows as one notification and as a card on the home screen, both leading to its

@@ -1,5 +1,6 @@
 package app.amethyst.core
 
+import app.amethyst.core.audio.BlockedAudio
 import app.amethyst.core.audio.PcmAudio
 import app.amethyst.core.dictation.KeptDictation
 import app.amethyst.core.dictation.RecordingSpool
@@ -15,6 +16,7 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
@@ -81,6 +83,19 @@ class RecordingSpoolTest {
         val recovered = assertNotNull(next.recover(leftover) { true })
         assertContentEquals(audio, recovered.samples)
         assertEquals(PcmAudio.DEFAULT_SAMPLE_RATE, recovered.sampleRate)
+    }
+
+    @Test
+    fun `a long recording is recovered in blocks, whole`() {
+        val writer = assertNotNull(spool.begin(HistoryKeep.DAY))
+        val audio = samples(150.0)
+        record(writer, audio)
+        val next = nextStart()
+        val recovered = assertIs<BlockedAudio>(assertNotNull(next.recover(assertNotNull(next.leftover(HistoryKeep.DAY))) { true }))
+        assertEquals(audio.size, recovered.frameCount)
+        assertContentEquals(audio.copyOfRange(0, 64_010), recovered.piece(0, 64_010))
+        assertContentEquals(audio.copyOfRange(1_000_000, 1_000_320), recovered.piece(1_000_000, 1_000_320))
+        assertEquals(PcmAudio.WAV_HEADER_SIZE + audio.size * 2L, recovered.wavSize())
     }
 
     @Test
@@ -153,6 +168,65 @@ class RecordingSpoolTest {
         // Try again brought its words.
         kept.textRecognized()
         spool.sync()
+        assertTrue(files().isEmpty())
+    }
+
+    @Test
+    fun `a kept recording a run is using stays on the disk past its kept time`() {
+        val writer = assertNotNull(spool.begin(HistoryKeep.DAY))
+        val audio = record(writer, samples(3.0))
+        kept.keepRecording(audio, Problem.NoConnection("Groq"))
+        spool.ended(writer)
+        spool.sync()
+        val file = files().single { !it.name.endsWith(".until") }
+
+        // Try again on the phone, for longer than a kept recording lasts: an hour takes
+        // twelve minutes there, a kept one is kept ten.
+        spool.using(audio)
+        now += KeptDictation.KEEP_MS + 2 * 60_000
+        kept.expire()
+        spool.sync()
+        assertTrue(file.exists(), "in use by a run: still on the disk")
+        // Killed during the run: the next start still offers it, a day from the run began.
+        assertNotNull(nextStart().leftover(HistoryKeep.DAY))
+        // The run over, its words came or not: the kept time has passed, and the file goes.
+        spool.released(audio)
+        assertTrue(files().isEmpty())
+    }
+
+    @Test
+    fun `a recording kept again while a run uses it keeps the in-use time until the run is over`() {
+        val writer = assertNotNull(spool.begin(HistoryKeep.DAY))
+        val audio = record(writer, samples(3.0))
+        kept.keepRecording(audio, Problem.NoConnection("Groq"))
+        spool.ended(writer)
+        spool.sync()
+        val until = files().single { it.name.endsWith(".until") }
+        fun livesUntil() = until.readText().trim().toLong()
+        assertEquals(now + KeptDictation.KEEP_MS, livesUntil(), "kept: ten minutes")
+
+        // Try again, the server down once more: kept again for ten minutes from now - but the
+        // run on the phone goes on using the recording, so the file keeps the day.
+        now += 60_000
+        spool.using(audio)
+        val inUse = now + RecordingSpool.MAX_AGE_MS
+        assertEquals(inUse, livesUntil(), "in use: a day")
+        kept.keepRecording(audio, Problem.NoConnection("Groq"))
+        spool.sync()
+        assertEquals(inUse, livesUntil(), "kept again while in use: still the day, not ten minutes")
+        // The run over: the kept time, from the latest keeping.
+        spool.released(audio)
+        assertEquals(now + KeptDictation.KEEP_MS, livesUntil())
+    }
+
+    @Test
+    fun `a run that ends with the recording kept past its time keeps its file until the run lets go`() {
+        val writer = assertNotNull(spool.begin(HistoryKeep.DAY))
+        val audio = record(writer, samples(3.0))
+        spool.using(audio)
+        spool.ended(writer)
+        assertTrue(files().isNotEmpty(), "not kept, but in use")
+        spool.released(audio)
         assertTrue(files().isEmpty())
     }
 

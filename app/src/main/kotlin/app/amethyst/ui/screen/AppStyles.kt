@@ -38,6 +38,7 @@ import app.amethyst.core.settings.AppProfile
 import app.amethyst.core.settings.AppProfiles
 import app.amethyst.core.settings.AppRow
 import app.amethyst.core.settings.AppRows
+import app.amethyst.core.settings.CaptureSettings
 import app.amethyst.core.settings.SettingsSummaries
 import app.amethyst.core.settings.WritingStyle
 import app.amethyst.ui.AmberIcons
@@ -70,13 +71,17 @@ fun RecordingLimits(
         enabled = capture.autoStopOnSilence,
         onChange = { ms -> onUpdateSettings { it.copy(capture = it.capture.copy(silenceTimeoutMs = ms)) } },
     )
+    // The slider moves over the steps themselves ([CaptureSettings.LONGEST_STEPS_MS]): fine up
+    // to five minutes, coarser to an hour, each shown as the length it means.
+    val longestSteps = CaptureSettings.LONGEST_STEPS_MS
     StepSlider(
         label = stringResource(R.string.limits_longest),
         valueText = formatLength(capture.maxDurationMs / 1000),
-        value = capture.maxDurationMs / 1000,
-        range = 30..300,
-        step = 30,
-        onChange = { s -> onUpdateSettings { it.copy(capture = it.capture.copy(maxDurationMs = s * 1000)) } },
+        value = CaptureSettings.longestStep(capture.maxDurationMs),
+        range = 0..longestSteps.lastIndex,
+        step = 1,
+        shownText = { step -> formatLength(longestSteps[step] / 1000) },
+        onChange = { step -> onUpdateSettings { it.copy(capture = it.capture.copy(maxDurationMs = longestSteps[step])) } },
     )
 }
 
@@ -164,7 +169,11 @@ fun AppStylesScreen(
     }
 }
 
-/** A slider in steps that writes once the finger lifts, like the bubble size. */
+/**
+ * A slider in steps that writes once the finger lifts, like the bubble size. While the finger
+ * is down the step under it shows - as [shownText] words it, when the step is not the value
+ * itself (a step's place in a list); otherwise as the number.
+ */
 @Composable
 internal fun StepSlider(
     label: String,
@@ -173,6 +182,7 @@ internal fun StepSlider(
     range: IntRange,
     step: Int,
     enabled: Boolean = true,
+    shownText: (@Composable (Int) -> String)? = null,
     onChange: (Int) -> Unit,
 ) {
     var dragging by remember(value) { mutableStateOf(value.toFloat()) }
@@ -180,7 +190,7 @@ internal fun StepSlider(
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(label, style = MaterialTheme.typography.bodyLarge, color = if (enabled) AmberPalette.Text else AmberPalette.Muted, modifier = Modifier.weight(1f))
-            Hint(if (shown == value) valueText else "$shown")
+            Hint(if (shown == value) valueText else shownText?.invoke(shown) ?: "$shown")
         }
         Slider(
             value = dragging,

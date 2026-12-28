@@ -122,18 +122,15 @@ class ParakeetEngine(
         // does not ship. A vocabulary rebuilt from tokens.txt would guess the splits, a word
         // split differently from how the model writes it is never boosted, and the beam search
         // would change every dictation's text and speed. Left out until a model brings it.
-        val samples = WhisperInput.prepare(audio)
         // Its encoder's memory grows with the square of the length: a long recording goes in
-        // pieces cut at pauses ([LongAudio]), one after another.
-        val pieces = LongAudio.pieces(samples)
+        // pieces cut at pauses ([LongAudio]), one after another, converted a piece at a time.
         val texts = mutableListOf<String>()
-        for (piece in pieces) {
-            val part = if (pieces.size == 1) samples else samples.copyOfRange(piece.first, piece.last + 1)
+        for (range in WhisperInput.pieceRanges(audio)) {
             // Loaded on its own first: a cancel during a cold load ends it here, before a
             // recognition that cannot be stopped once begun.
             withContext(compute) { guarded { runtime.ensureLoaded(modelDir) } }.getOrElse { return Result.failure(it) }
             currentCoroutineContext().ensureActive()
-            val raw = withContext(compute) { guarded { runtime.transcribe(part) } }.getOrElse { return Result.failure(it) }
+            val raw = withContext(compute) { guarded { runtime.transcribe(WhisperInput.piece(audio, range)) } }.getOrElse { return Result.failure(it) }
             raw.trim().takeIf { it.isNotEmpty() }?.let(texts::add)
         }
         val text = ChunkedTranscription.join(texts)

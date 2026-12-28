@@ -3,11 +3,12 @@ package app.amethyst.core.update
 import java.security.MessageDigest
 
 /**
- * Which build this is, told by the key it is signed with. Only builds signed with the GitHub
- * release key look for updates - on GitHub, where they came from. Every other build (signed
- * with another key, or a debug build) gets its updates from wherever it was installed and never
- * asks anyone. Nor does a GitHub-signed build that an app store put on the phone
- * ([installedBy]): F-Droid ships that very APK, and its client brings the updates.
+ * Which build this is, told by the key it is signed with. Only builds signed with the fork's
+ * GitHub release key look for updates - on GitHub, where they came from. Every other build
+ * (signed with another key, the original sayEmber's included, or a debug build) gets its updates
+ * from wherever it was installed and never asks anyone. Nor does a GitHub-signed build that an
+ * app store put on the phone ([installedBy]): F-Droid ships that very APK, and its client brings
+ * the updates.
  */
 enum class ReleaseChannel {
     GITHUB,
@@ -18,11 +19,11 @@ enum class ReleaseChannel {
 
     companion object {
         /**
-         * SHA-256 of the GitHub release key's certificate (CN=Amber), lowercase hex. A rotation of
-         * that signing key must update this constant (and the README), or the new builds stop
-         * checking for updates.
+         * SHA-256 of the fork's release key's certificate (the amber-rode key), lowercase hex - not
+         * the original sayEmber's. A rotation of that signing key must update this constant (and
+         * the README), or the new builds stop checking for updates.
          */
-        const val GITHUB_SIGNER_SHA256 = "c3f69e720b6f195fc0b45dd538a0844e02c196e73b2909fc88d959be96d68e11"
+        const val GITHUB_SIGNER_SHA256 = "ffaa2fdf706764cf0cf6469dd3653bfe9ac976ea0aa718f1456fd34a1279cab2"
 
         /**
          * [signers]: the SHA-256 of each certificate the installed APK is signed with now, hex in

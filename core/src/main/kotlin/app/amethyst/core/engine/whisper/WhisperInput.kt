@@ -1,5 +1,6 @@
 package app.amethyst.core.engine.whisper
 
+import app.amethyst.core.audio.LongAudio
 import app.amethyst.core.audio.PcmAudio
 import kotlin.math.ceil
 
@@ -30,7 +31,7 @@ object WhisperInput {
 
     /** Mono float samples in -1..1 at 16 kHz, padded to [MIN_SAMPLES]. */
     fun prepare(audio: PcmAudio): FloatArray {
-        val mono = toMono(audio)
+        val mono = toMono(audio.piece(0, audio.frameCount), audio.channels)
         val resampled = if (audio.sampleRate == SAMPLE_RATE) {
             mono
         } else {
@@ -38,6 +39,30 @@ object WhisperInput {
         }
         val out = FloatArray(maxOf(resampled.size, MIN_SAMPLES))
         resampled.copyInto(out)
+        return out
+    }
+
+    /**
+     * [audio] as the pieces a model on the phone takes one at a time ([LongAudio.pieces]),
+     * each as [piece] gives it when its turn comes - never all at once: an hour as floats is
+     * 230 MB, a piece 1.6 MB. The cuts are looked for over at most [LongAudio.SEARCH_MS] at a
+     * time, so a long recording is never read whole here either.
+     */
+    fun pieceRanges(audio: PcmAudio): List<IntRange> =
+        LongAudio.pieces(audio.frameCount, audio.sampleRate) { from, to ->
+            val mono = toMono(audio.piece(from, to), audio.channels)
+            if (audio.sampleRate == SAMPLE_RATE) mono else resample(mono, audio.sampleRate, SAMPLE_RATE)
+        }
+
+    /** The piece [range] of [audio], as [prepare] gives a model; one at a time, see [pieceRanges]. */
+    fun piece(audio: PcmAudio, range: IntRange): FloatArray {
+        val samples = audio.piece(range.first, range.last + 1)
+        return if (audio.sampleRate == SAMPLE_RATE && audio.channels == 1) floats(samples) else prepare(PcmAudio(samples, audio.sampleRate, audio.channels))
+    }
+
+    private fun floats(samples: ShortArray): FloatArray {
+        val out = FloatArray(maxOf(samples.size, MIN_SAMPLES))
+        for (i in samples.indices) out[i] = samples[i] / 32768f
         return out
     }
 
@@ -97,12 +122,11 @@ object WhisperInput {
             .filter { it.isNotBlank() }
             .distinct()
 
-    private fun toMono(audio: PcmAudio): FloatArray {
-        val samples = audio.samples
-        if (audio.channels == 1) {
+    private fun toMono(samples: ShortArray, channels: Int): FloatArray {
+        if (channels == 1) {
             return FloatArray(samples.size) { samples[it] / 32768f }
         }
-        return FloatArray(audio.frameCount) { frame ->
+        return FloatArray(samples.size / 2) { frame ->
             (samples[frame * 2] + samples[frame * 2 + 1]) / 65536f
         }
     }

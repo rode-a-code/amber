@@ -55,7 +55,7 @@ class AmberServerRequestTest {
             capabilities = EngineCapabilities(TrustLevel.CLOUD, needsApiKey = false),
             amberServer = amberServer,
         ).transcribe(audio, TranscribeOptions(languageTag = languageTag)).getOrThrow()
-        return assertIs<HttpBody.Multipart>(transport.requests.single().body).parts
+        return assertIs<HttpBody.Multipart>(transport.requests.single { it.method == "POST" }.body).parts
             .filterIsInstance<MultipartPart.Field>().associate { it.name to it.value }
     }
 
@@ -120,7 +120,8 @@ class AmberServerRequestTest {
     fun `a prompt the server refused goes again with the cleanup field kept`() = runTest {
         var calls = 0
         val transport = FakeHttpTransport {
-            if (calls++ == 0) HttpResponse(400, "no prompt".encodeToByteArray()) else HttpResponse(200, "{\"text\":\"Bis gleich.\"}".encodeToByteArray())
+            // The HEAD that asks whether the own server is there is answered; the first recording is refused.
+            if (it.method == "HEAD") HttpResponse(200, ByteArray(0)) else if (calls++ == 0) HttpResponse(400, "no prompt".encodeToByteArray()) else HttpResponse(200, "{\"text\":\"Bis gleich.\"}".encodeToByteArray())
         }
         OpenAiCompatibleEngine(
             id = own.id,
@@ -131,7 +132,7 @@ class AmberServerRequestTest {
             capabilities = EngineCapabilities(TrustLevel.CLOUD, needsApiKey = false),
             amberServer = true,
         ).transcribe(audio, TranscribeOptions(languageTag = "de,en", vocabularyHint = "Amber")).getOrThrow()
-        val retry = assertIs<HttpBody.Multipart>(transport.requests.last().body).parts
+        val retry = assertIs<HttpBody.Multipart>(transport.requests.last { it.method == "POST" }.body).parts
             .filterIsInstance<MultipartPart.Field>().associate { it.name to it.value }
         assertNull(retry["prompt"])
         assertEquals("client", retry["amber_cleanup"])

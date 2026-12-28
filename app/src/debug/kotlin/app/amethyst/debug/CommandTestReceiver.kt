@@ -11,7 +11,7 @@ import kotlinx.coroutines.launch
  * Runs a typed voice command through Amber's real path - the rules, the switch, the executor -
  * so commands can be tested on a device without speaking:
  *
- *     adb shell am broadcast -a com.embersay.debug.COMMAND -n com.embersay.debug/app.amethyst.debug.CommandTestReceiver \
+ *     adb shell am broadcast -a com.embersay.rode.debug.COMMAND -n com.embersay.rode.debug/app.amethyst.debug.CommandTestReceiver \
  *         --es text 'offne whatsapp'
  *
  * Accents may be left out: the text is folded before it is matched. Debug build only (src/debug).

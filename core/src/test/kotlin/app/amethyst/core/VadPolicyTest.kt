@@ -5,6 +5,7 @@ import app.amethyst.core.audio.StopReason
 import app.amethyst.core.audio.VadConfig
 import app.amethyst.core.audio.VadDecision
 import app.amethyst.core.audio.VadPolicy
+import app.amethyst.core.settings.CaptureSettings
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -81,9 +82,9 @@ class VadPolicyTest {
     }
 
     @Test
-    fun `the cap sends a five minute dictation`() {
-        val vad = VadPolicy(VadConfig(silenceTimeoutMs = Int.MAX_VALUE, calibrationFrames = 5))
-        assertEquals(300_000, VadConfig().maxDurationMs)
+    fun `the cap sends a dictation at the longest recording`() {
+        assertEquals(CaptureSettings.LONGEST_DEFAULT_MS, VadConfig().maxDurationMs)
+        val vad = VadPolicy(VadConfig(silenceTimeoutMs = Int.MAX_VALUE, maxDurationMs = 300_000, calibrationFrames = 5))
         vad.feed(5, 50.0)
         // Speech with pauses, as long as the cap allows: 4 s spoken, 1 s quiet.
         var decision: VadDecision? = null

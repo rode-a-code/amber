@@ -61,6 +61,11 @@ class OkHttpTransport(
         .followSslRedirects(true)
         .build()
 
+    /** See [HttpTransport.evictIdleConnections]: this client's pool, its own when pinned ([pinnedTo]). */
+    override fun evictIdleConnections() {
+        client.connectionPool.evictAll()
+    }
+
     /** One pinned copy per host, replaced when the pinned key changes. */
     private val pinned = ConcurrentHashMap<String, Pair<String, OkHttpTransport>>()
 
@@ -177,6 +182,20 @@ class OkHttpTransport(
                                 part.name,
                                 part.fileName,
                                 part.bytes.toRequestBody(part.contentType.toMediaType()),
+                            )
+                            // An hour of recording is 115 MB: streamed from where it lies, never one array.
+                            is MultipartPart.StreamPart -> addFormDataPart(
+                                part.name,
+                                part.fileName,
+                                object : RequestBody() {
+                                    override fun contentType() = part.contentType.toMediaType()
+
+                                    override fun contentLength() = part.length
+
+                                    override fun writeTo(sink: BufferedSink) {
+                                        part.open().use { it.copyTo(sink.outputStream()) }
+                                    }
+                                },
                             )
                         }
                     }

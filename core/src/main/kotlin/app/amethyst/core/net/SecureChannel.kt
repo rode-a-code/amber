@@ -2,11 +2,17 @@ package app.amethyst.core.net
 
 import app.amethyst.core.engine.NotSentException
 import app.amethyst.core.engine.Problem
+import app.amethyst.core.engine.ServerProviders
 import app.amethyst.core.engine.SttFailure
 import app.amethyst.core.privacy.AttestationFailure
 import app.amethyst.core.privacy.AttestationResult
 import app.amethyst.core.privacy.AttestationVerifier
 import app.amethyst.core.privacy.TrustLevel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.net.URI
 import javax.net.ssl.SSLPeerUnverifiedException
 
@@ -29,6 +35,12 @@ class SecureChannel(
     private val transport: HttpTransport,
     private val verifier: AttestationVerifier?,
     private val plainTrust: TrustLevel,
+    /**
+     * Where the HEAD of [answersWithin] waits for any answer, on real time: a client's call
+     * timeout cannot end a DNS lookup that blocks, and the caller's dispatcher may run on a
+     * virtual clock (a test).
+     */
+    private val realTime: CoroutineDispatcher = Dispatchers.Default,
 ) {
 
     class Sent(val response: HttpResponse, val trust: TrustLevel)
@@ -103,19 +115,80 @@ class SecureChannel(
      * is open; a failure - a proof whose key cannot be pinned included - is silent, never
      * thrown, and changes nothing: the request opens its own connection, and an enclave that
      * cannot be verified is refused there, as always. [url] is never logged.
+     *
+     * How long it may take is the server's: a public provider's connection is up in a second
+     * or it is not coming ([WARM_UP_TIMEOUT_MS]); the user's own server may sit behind a
+     * Tailscale tunnel that wakes on the first packet, so it gets [PRIVATE_WARM_UP_TIMEOUT_MS]
+     * - most of a short dictation, which is what the warm-up is for. No request waits for a
+     * warm-up: the one to an own server asks the server itself first ([answersWithin]).
      */
     suspend fun warmUp(url: String): Boolean = try {
         val route = route(forceFresh = false, what = Problem.Payload.RECORDING).getOrNull()
         if (route == null || !reaches(route, url)) {
             false
         } else {
-            route.transport.execute(HttpRequest(method = "HEAD", url = url, timeoutMs = WARM_UP_TIMEOUT_MS))
+            val private = ServerProviders.isPrivateHost(runCatching { URI(url).host }.getOrNull())
+            route.transport.execute(HttpRequest(method = "HEAD", url = url, timeoutMs = if (private) PRIVATE_WARM_UP_TIMEOUT_MS else WARM_UP_TIMEOUT_MS))
             true
         }
     } catch (e: kotlinx.coroutines.CancellationException) {
         throw e
     } catch (e: Exception) {
         false
+    }
+
+    /**
+     * Whether the server at [url] answers at all within [timeoutMs] - one budget for the whole
+     * of it, DNS, every address the name resolved to and a retry on a fresh connection included,
+     * counted on [realTime] (a client's call timeout ends a connect or a read, not a lookup
+     * that blocks): a HEAD to the API root, as [warmUp] sends it, with no key and no audio.
+     * Any HTTP answer counts: the connection is up and kept in the pool for the request that
+     * follows, which then goes out under its own limits, however slow the server is. No answer
+     * in time, or no connection: the connections this client keeps idle are dropped - a pooled
+     * one that died would else be taken for good by the next request - and the result fails as
+     * never sent ([NotSentException]), so a model on the phone may start at once. Plain http
+     * refused is what it is in [send], a setting to fix, and a cancel of the caller stays a
+     * cancel. [url] is never logged.
+     *
+     * A hanging connect or read is ended by the request's own limit, [HttpRequest.timeoutMs]:
+     * the client tears the call down itself, its connection released before the failure comes
+     * back, so the drop finds it. The wait here ends a little later ([ANSWER_GRACE_MS]) and
+     * only what no client can end - a lookup that blocks - by cancelling the call.
+     */
+    suspend fun answersWithin(url: String, timeoutMs: Long): Result<Unit> {
+        val route = route(forceFresh = false, what = Problem.Payload.RECORDING).getOrElse { return Result.failure(it) }
+        if (!reaches(route, url)) {
+            val target = runCatching { URI(url) }.getOrNull()
+            return Result.failure(
+                SttFailure(problem = Problem.NotToVerifiedEnclave(Problem.Payload.RECORDING), technical = "HEAD ${target?.scheme}://${target?.host}"),
+            )
+        }
+        var why: Exception? = null
+        val answered = try {
+            withContext(realTime) {
+                withTimeoutOrNull(timeoutMs + ANSWER_GRACE_MS) {
+                    route.transport.execute(HttpRequest(method = "HEAD", url = url, timeoutMs = timeoutMs))
+                } != null
+            }
+        } catch (e: CleartextRefusedException) {
+            return Result.failure(SttFailure(problem = Problem.UnencryptedRefused, technical = "cleartext refused: ${e.detail}", cause = e))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            why = e
+            false
+        }
+        if (answered) return Result.success(Unit)
+        route.transport.evictIdleConnections()
+        // What went wrong, for the log: the exception's own words, redacted.
+        val said = why?.let { Redact.text(it.toString()) } ?: "no answer within $timeoutMs ms"
+        return Result.failure(
+            SttFailure(
+                problem = Problem.NoConnection(displayName),
+                technical = "HEAD within $timeoutMs ms: $said - nothing was sent",
+                cause = NotSentException(said),
+            ),
+        )
     }
 
     /** Whether [url] may go over [route]: anywhere on a plain one, only to the attested host over https on a pinned one. */
@@ -177,11 +250,20 @@ class SecureChannel(
             )
         }
 
-    private companion object {
+    companion object {
         /**
          * A warm-up that takes longer is no help to the request it is for - and on a dead
          * network it must give way to the real upload soon (see [ConnectionWarmUp.Pool]).
          */
         const val WARM_UP_TIMEOUT_MS = 5_000L
+
+        /**
+         * The user's own server, which may sit behind a Tailscale tunnel that wakes on the
+         * first packet: the warm-up may take most of a short dictation.
+         */
+        const val PRIVATE_WARM_UP_TIMEOUT_MS = 15_000L
     }
 }
+
+/** How much later than the request's own limit [SecureChannel.answersWithin] gives up on its own. */
+private const val ANSWER_GRACE_MS = 250L

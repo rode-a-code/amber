@@ -1,69 +1,82 @@
 package app.amethyst.core.capture
 
+import app.amethyst.core.audio.BlockedAudio
+import app.amethyst.core.audio.PartAudio
 import app.amethyst.core.audio.PcmAudio
+import app.amethyst.core.audio.PcmBlocks
 import kotlin.math.log10
 
 /**
- * Collects recorded frames into one buffer.
+ * Collects recorded frames into one recording.
  *
  * Separate from the recorder because the two things that can go wrong here are arithmetic,
  * not Android: frames arriving shorter than requested (the last read of a stream almost
  * always is), and an amplitude scale that makes the bubble's ring look dead. Both are
  * testable without a microphone.
+ *
+ * The frames go into blocks as they come. Up to [ONE_ARRAY_MAX_MS] the recording is handed
+ * over as one array, as ever; a longer one - an hour at 16 kHz is about 115 MB, too much to
+ * hold twice on a phone with a small heap - as it lies, in blocks ([BlockedAudio]), read a
+ * piece at a time by whatever needs it. A part cut out while recording ([slice]) is a copy of
+ * a short recording and a view of a long one: nothing waits to be recognized holds a second
+ * copy of the hour.
  */
 class PcmAccumulator(private val sampleRate: Int = PcmAudio.DEFAULT_SAMPLE_RATE) {
 
-    private val chunks = ArrayList<ShortArray>()
+    private var blocks = PcmBlocks(sampleRate)
 
-    var sampleCount: Int = 0
-        private set
+    val sampleCount: Int get() = blocks.frames
 
     val durationMs: Long get() = sampleCount * 1000L / sampleRate
 
     /** Appends the first [length] samples of [frame]; reads are often shorter than the buffer. */
     fun append(frame: ShortArray, length: Int = frame.size) {
         if (length <= 0) return
-        val safeLength = length.coerceAtMost(frame.size)
-        chunks.add(frame.copyOf(safeLength))
-        sampleCount += safeLength
+        blocks.append(frame, length)
     }
 
+    /**
+     * The whole recording: one array up to [ONE_ARRAY_MAX_MS], in blocks beyond - which asks
+     * for its samples refuses, and is read through [PcmAudio.piece] and [PcmAudio.wavStream].
+     * It changes nothing: [slice] before or after it, in any order, reads the same recording
+     * (the last part of a dictation cut in chunks comes after it, [PcmAccumulator.slice]);
+     * [reset] starts over.
+     */
     fun build(): PcmAudio {
-        val out = ShortArray(sampleCount)
-        var offset = 0
-        for (chunk in chunks) {
-            chunk.copyInto(out, offset)
-            offset += chunk.size
-        }
-        return PcmAudio(out, sampleRate)
+        val store = blocks
+        if (store.frames <= oneArrayMaxSamples()) return PcmAudio(store.piece(0, store.frames), sampleRate)
+        return BlockedAudio(store, store.frames)
     }
 
-    /** Samples [from] until [to] (exclusive) as audio, without building the whole buffer. */
+    /**
+     * Samples [from] until [to] (exclusive) as audio, without building the whole buffer: of a
+     * long recording a chunk-sized stretch is a copy, a longer one a view ([PartAudio]).
+     */
     fun slice(from: Int, to: Int = sampleCount): PcmAudio {
-        val start = from.coerceIn(0, sampleCount)
-        val end = to.coerceIn(start, sampleCount)
-        val out = ShortArray(end - start)
-        var chunkOffset = 0
-        for (chunk in chunks) {
-            val chunkEnd = chunkOffset + chunk.size
-            if (chunkEnd > start && chunkOffset < end) {
-                val copyFrom = maxOf(start, chunkOffset)
-                val copyTo = minOf(end, chunkEnd)
-                chunk.copyInto(out, copyFrom - start, copyFrom - chunkOffset, copyTo - chunkOffset)
-            }
-            if (chunkOffset >= end) break
-            chunkOffset = chunkEnd
-        }
-        return PcmAudio(out, sampleRate)
+        val store = blocks
+        if (store.frames <= oneArrayMaxSamples()) return PcmAudio(store.piece(from, to), sampleRate)
+        val start = from.coerceIn(0, store.frames)
+        val end = to.coerceIn(start, store.frames)
+        return if (end - start <= COPIED_PART_SECONDS * sampleRate) PcmAudio(store.piece(start, end), sampleRate) else PartAudio(store, start, end)
     }
 
     fun reset() {
-        chunks.clear()
-        sampleCount = 0
+        blocks.clear()
     }
+
+    private fun oneArrayMaxSamples(): Int = sampleRate * ONE_ARRAY_MAX_MS / 1000
 
     companion object {
         private const val MAX_PCM_VALUE = 32_768.0
+
+        /**
+         * How long a recording is kept as one array (about 3.8 MB at 16 kHz): a longer one
+         * stays in blocks. Every dictation of ordinary length is one array, as before.
+         */
+        const val ONE_ARRAY_MAX_MS = 120_000
+
+        /** Longer than a chunk ever is: such a stretch of a long recording is copied, not viewed. */
+        private const val COPIED_PART_SECONDS = 30
 
         /**
          * Maps a frame's RMS onto 0f..1f for the bubble's level, in decibels between

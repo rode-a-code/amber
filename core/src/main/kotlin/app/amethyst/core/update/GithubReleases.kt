@@ -30,10 +30,17 @@ sealed interface UpdateFetch {
  * address, that Amber asks, and the version in the User-Agent.
  */
 object GithubReleases {
-    const val LATEST_URL = "https://api.github.com/repos/EinFabo/amber/releases/latest"
+    /**
+     * The fork's repository on GitHub, `owner/name`: the only one whose latest release is asked
+     * for and whose release pages open in the browser. Written once - everything else is derived
+     * from it, and tools/rode-release.sh reads it from here.
+     */
+    const val REPOSITORY = "rode-a-code/amber"
+
+    const val LATEST_URL = "https://api.github.com/repos/$REPOSITORY/releases/latest"
 
     /** The list of all releases; also where a release whose own page looks wrong leads. */
-    const val RELEASES_URL = "https://github.com/EinFabo/amber/releases"
+    const val RELEASES_URL = "https://github.com/$REPOSITORY/releases"
 
     /** A small answer; a slow one is tried again tomorrow rather than waited for. */
     const val TIMEOUT_MS = 10_000L

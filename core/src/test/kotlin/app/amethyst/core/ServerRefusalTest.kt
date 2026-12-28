@@ -1,6 +1,7 @@
 package app.amethyst.core
 
 import app.amethyst.core.audio.PcmAudio
+import app.amethyst.core.dictation.KeptDictation
 import app.amethyst.core.engine.Fallback
 import app.amethyst.core.engine.OpenAiCompatibleEngine
 import app.amethyst.core.engine.Problem
@@ -134,5 +135,18 @@ class ServerRefusalTest {
         assertNull(Fallback.recoverable(gone, TrustLevel.CLOUD, FallbackMode.OFF), "the fallback is off")
         assertFalse(SttFailure(Problem.KeyRejected("Groq"), "HTTP 401", statusCode = 401).serverCannotServe)
         assertFalse(SttFailure(Problem.RateLimited, "HTTP 429", statusCode = 429).serverCannotServe)
+    }
+
+    @Test
+    fun `a recording too long for the server is worth another engine, and keeping for Try again`() = runTest {
+        // An hour, where a service takes minutes: the phone may still have it, and the
+        // recording must outlive the refusal - on the phone and on the disk.
+        val failure = failure(413, """{"error":{"message":"File too large","type":"invalid_request_error"}}""")
+        assertEquals(Problem.RecordingTooLong, failure.problem)
+        assertTrue(failure.serverCannotServe, "the server is there; it cannot serve this one")
+        assertFalse(failure.serviceUnavailable, "no outage: the user is told what it said")
+        assertTrue(mayFallBack(failure), "a model on the phone takes the recording")
+        assertTrue(KeptDictation.worthTryingAgain(failure.problem), "kept for Try again, and with it its file")
+        assertTrue(KeptDictation.toastSaysTryAgain(failure.problem))
     }
 }

@@ -115,12 +115,14 @@ class SttFailure(
 
     /**
      * The server is there and refused for something no second try will fix today, though the
-     * recording is fine: its model is gone ([Problem.ModelNotOnServer]) or the account has no
-     * credit left ([Problem.NoCredit]). Another engine can still take the recording - and the
-     * user is told what the server said, since only they can put it right. Not a refused key.
+     * recording is fine: its model is gone ([Problem.ModelNotOnServer]), the account has no
+     * credit left ([Problem.NoCredit]) or the recording is longer than it takes
+     * ([Problem.RecordingTooLong]: an hour, where a service takes minutes). Another engine can
+     * still take the recording - and the user is told what the server said, since only they
+     * can put it right. Not a refused key.
      */
     val serverCannotServe: Boolean
-        get() = problem is Problem.ModelNotOnServer || problem is Problem.NoCredit
+        get() = problem is Problem.ModelNotOnServer || problem is Problem.NoCredit || problem == Problem.RecordingTooLong
 
     /** Worth recognizing the same recording elsewhere ([Fallback]): an outage, or a server that cannot serve. */
     val worthAnotherEngine: Boolean get() = serviceUnavailable || serverCannotServe

@@ -103,7 +103,7 @@ class CompressedUploadTest {
 
         assertEquals("Hallo", engine(transport, upload).transcribe(audio, TranscribeOptions(languageTag = "de-DE")).getOrThrow().text)
 
-        val request = transport.requests.single()
+        val request = transport.requests.single { it.method == "POST" }
         val file = request.file()
         assertEquals("dictation.ogg", file.fileName)
         assertEquals("audio/ogg", file.contentType)
@@ -144,7 +144,7 @@ class CompressedUploadTest {
             val upload = assertNotNull(AmberCatalogs.compressedUpload(settingsWith(opusPc), own, encoder) {})
             val transport = FakeHttpTransport.json(ok)
             engine(transport, upload).transcribe(audio, TranscribeOptions()).getOrThrow()
-            val file = transport.requests.single().file()
+            val file = transport.requests.single { it.method == "POST" }.file()
             assertEquals("dictation.wav", file.fileName)
             assertEquals("audio/wav", file.contentType)
             assertContentEquals(audio.toWav(), file.bytes)
@@ -159,8 +159,8 @@ class CompressedUploadTest {
         val declined = FakeHttpTransport.json(ok)
         engine(declined, CompressedUpload(AudioEncoder { null })).transcribe(audio, options).getOrThrow()
 
-        val expected = plain.requests.single()
-        val actual = declined.requests.single()
+        val expected = plain.requests.single { it.method == "POST" }
+        val actual = declined.requests.single { it.method == "POST" }
         // Each request has its own watch on the upload, for the wait for the answer after it.
         assertEquals(expected.copy(body = null, onUpload = null), actual.copy(body = null, onUpload = null))
         assertEquals(expected.parts().size, actual.parts().size)
@@ -173,6 +173,12 @@ class CompressedUploadTest {
                     assertEquals(a.fileName, file.fileName)
                     assertEquals(a.contentType, file.contentType)
                     assertContentEquals(a.bytes, file.bytes)
+                }
+                is MultipartPart.StreamPart -> {
+                    val file = assertIs<MultipartPart.StreamPart>(b)
+                    assertEquals(a.fileName, file.fileName)
+                    assertEquals(a.contentType, file.contentType)
+                    assertEquals(a.length, file.length)
                 }
             }
         }
@@ -194,8 +200,10 @@ class CompressedUploadTest {
         assertEquals(UploadReport(oggOpus = true, bytes = ogg.size), opus.upload)
         val wav = engine(FakeHttpTransport.json(ok), upload = null).transcribe(audio, TranscribeOptions()).getOrThrow()
         assertEquals(UploadReport(oggOpus = false, bytes = wavBytes), wav.upload)
+        // The HEAD that asks whether the own server is there is answered, like every other.
         val refusing = FakeHttpTransport { request ->
-            if (request.file().contentType == "audio/ogg") HttpResponse(400, "unsupported audio".encodeToByteArray())
+            if (request.method == "HEAD") HttpResponse(200, ByteArray(0))
+            else if (request.file().contentType == "audio/ogg") HttpResponse(400, "unsupported audio".encodeToByteArray())
             else HttpResponse(200, ok.encodeToByteArray())
         }
         val refused = engine(refusing, CompressedUpload(FakeEncoder())).transcribe(audio, TranscribeOptions()).getOrThrow()
@@ -217,7 +225,9 @@ class CompressedUploadTest {
         var settings = settingsWith(opusPc)
         val encoder = FakeEncoder()
         val transport = FakeHttpTransport { request ->
-            if (request.file().contentType == "audio/ogg") {
+            if (request.method == "HEAD") {
+                HttpResponse(200, ByteArray(0))
+            } else if (request.file().contentType == "audio/ogg") {
                 HttpResponse(400, """{"error":{"message":"unsupported audio","type":"invalid_request_error"}}""".encodeToByteArray())
             } else {
                 HttpResponse(200, ok.encodeToByteArray())
@@ -233,14 +243,14 @@ class CompressedUploadTest {
         val engine = engine(transport, upload)
 
         assertEquals("Hallo", engine.transcribe(audio, TranscribeOptions(languageTag = "de-DE")).getOrThrow().text)
-        assertEquals(listOf("audio/ogg", "audio/wav"), transport.requests.map { it.file().contentType })
-        assertEquals(transport.requests[0].fields(), transport.requests[1].fields(), "the same request, only as WAV")
-        assertContentEquals(audio.toWav(), transport.requests[1].file().bytes)
+        assertEquals(listOf("audio/ogg", "audio/wav"), transport.requests.filter { it.method == "POST" }.map { it.file().contentType })
+        assertEquals(transport.requests.filter { it.method == "POST" }[0].fields(), transport.requests.filter { it.method == "POST" }[1].fields(), "the same request, only as WAV")
+        assertContentEquals(audio.toWav(), transport.requests.filter { it.method == "POST" }[1].file().bytes)
         assertEquals(1, refusals)
 
         // The same engine asked again (a voice command's second language): WAV straight away.
         engine.transcribe(audio, TranscribeOptions(languageTag = "en-US")).getOrThrow()
-        assertEquals(listOf("audio/ogg", "audio/wav", "audio/wav"), transport.requests.map { it.file().contentType })
+        assertEquals(listOf("audio/ogg", "audio/wav", "audio/wav"), transport.requests.filter { it.method == "POST" }.map { it.file().contentType })
         assertEquals(1, encoder.calls)
         assertEquals(1, refusals)
 
@@ -260,6 +270,7 @@ class CompressedUploadTest {
     fun `after the switch to wav a refused prompt is still left out once`() = runTest {
         val transport = FakeHttpTransport { request ->
             when {
+                request.method == "HEAD" -> HttpResponse(200, ByteArray(0))
                 request.file().contentType == "audio/ogg" -> HttpResponse(400, "unsupported audio".encodeToByteArray())
                 request.fields().containsKey("prompt") -> HttpResponse(400, "prompt not supported".encodeToByteArray())
                 else -> HttpResponse(200, ok.encodeToByteArray())
@@ -268,7 +279,7 @@ class CompressedUploadTest {
         engine(transport, CompressedUpload(FakeEncoder())).transcribe(audio, TranscribeOptions(precedingText = "Das ist")).getOrThrow()
         assertEquals(
             listOf("audio/ogg" to true, "audio/wav" to true, "audio/wav" to false),
-            transport.requests.map { it.file().contentType to it.fields().containsKey("prompt") },
+            transport.requests.filter { it.method == "POST" }.map { it.file().contentType to it.fields().containsKey("prompt") },
         )
     }
 
@@ -278,7 +289,7 @@ class CompressedUploadTest {
         val transport = FakeHttpTransport.json("""{"error":{"message":"bad language"}}""", code = 400)
         val result = engine(transport, CompressedUpload(AudioEncoder { null }) { refusals++ }).transcribe(audio, TranscribeOptions())
         assertEquals(400, assertIs<SttFailure>(result.exceptionOrNull()).statusCode)
-        assertEquals(1, transport.requests.size)
+        assertEquals(1, transport.requests.count { it.method == "POST" })
         assertEquals(0, refusals)
     }
 

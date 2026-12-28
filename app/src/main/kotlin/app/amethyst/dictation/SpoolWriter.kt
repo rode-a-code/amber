@@ -56,6 +56,12 @@ class SpoolWriter(private val spool: RecordingSpool) {
         }
     }
 
+    /** A run set about [audio], a kept recording recognized again: its file stays while the run uses it ([RecordingSpool.using]). */
+    fun using(audio: PcmAudio) = worker.execute { runCatching { spool.using(audio) } }
+
+    /** The run with [audio] is over ([RecordingSpool.released]). */
+    fun released(audio: PcmAudio) = worker.execute { runCatching { spool.released(audio) } }
+
     private companion object {
         const val TAG = "Embersay"
     }

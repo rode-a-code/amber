@@ -5,11 +5,13 @@ package app.amethyst.core.audio
  *
  * A dictation is normally recognized in parts while it is spoken (ChunkPlanner, at most 25 s
  * each). A whole recording reaches a model in one piece only when chunking is off, when a
- * chunk failed, or when the phone takes over from a server - and then it may be five minutes.
+ * chunk failed, or when the phone takes over from a server - and then it may be an hour.
  * Whisper slides over it in blind 30 s windows (without timestamps it cannot place a cut, so a
  * word on the edge is split), and Parakeet's encoder attends over all of it at once, its
  * memory growing with the square of the length. Pieces of at most [PIECE_MS], each cut at the
- * quietest moment of its last [SEARCH_MS], keep both within what they do well.
+ * quietest moment of its last [SEARCH_MS], keep both within what they do well. Only the stretch
+ * a cut is looked for is ever read at once ([pieces] with a reader), so a recording kept in
+ * blocks is never held as a whole.
  */
 object LongAudio {
 
@@ -31,8 +33,16 @@ object LongAudio {
      * [samples] at [sampleRate] as pieces, each [IntRange] of sample indices; one piece for a
      * recording up to [SPLIT_ABOVE_MS]. The pieces cover every sample once, in order.
      */
-    fun pieces(samples: FloatArray, sampleRate: Int = PcmAudio.DEFAULT_SAMPLE_RATE): List<IntRange> {
-        val total = samples.size
+    fun pieces(samples: FloatArray, sampleRate: Int = PcmAudio.DEFAULT_SAMPLE_RATE): List<IntRange> =
+        pieces(samples.size, sampleRate) { from, to -> samples.copyOfRange(from, to) }
+
+    /**
+     * [frames] frames at [sampleRate] as pieces ([IntRange] of frame indices, as above), the
+     * stretch [from] until [to] a cut is looked for read through [stretch] - at most [SEARCH_MS]
+     * at a time, exactly `to - from` samples.
+     */
+    fun pieces(frames: Int, sampleRate: Int, stretch: (from: Int, to: Int) -> FloatArray): List<IntRange> {
+        val total = frames
         if (total == 0) return emptyList()
         if (total.toLong() * 1000 <= SPLIT_ABOVE_MS.toLong() * sampleRate) return listOf(0 until total)
         val piece = samplesOf(PIECE_MS, sampleRate)
@@ -44,7 +54,7 @@ object LongAudio {
         while (total - start > piece) {
             val from = start + piece - search
             val to = minOf(start + piece, total - minRest)
-            val cut = if (to <= from) start + piece else quietest(samples, from, to, frame)
+            val cut = if (to <= from) start + piece else quietest(stretch(from, to), from, to, frame)
             out += start until cut
             start = cut
         }
@@ -54,12 +64,13 @@ object LongAudio {
 
     /**
      * The middle of the quiet stretch around the quietest [frame] between [from] and [to] - in
-     * a pause, its middle, so each side keeps a little silence.
+     * a pause, its middle, so each side keeps a little silence. [window] holds the samples of
+     * that stretch.
      */
-    private fun quietest(samples: FloatArray, from: Int, to: Int, frame: Int): Int {
-        val energies = DoubleArray((to - from) / frame) { k ->
+    private fun quietest(window: FloatArray, from: Int, to: Int, frame: Int): Int {
+        val energies = DoubleArray(window.size / frame) { k ->
             var energy = 0.0
-            for (i in from + k * frame until from + (k + 1) * frame) energy += samples[i].toDouble() * samples[i]
+            for (i in k * frame until (k + 1) * frame) energy += window[i].toDouble() * window[i]
             energy
         }
         if (energies.isEmpty()) return from

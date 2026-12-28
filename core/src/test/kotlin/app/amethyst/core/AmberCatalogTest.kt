@@ -164,7 +164,7 @@ class AmberCatalogTest {
         val outcome = AmberCatalog.fetch(transport, "https://pc.example.org/k3y/v1", apiKey = "secret")
 
         assertEquals(CatalogFetch.Found(pc), outcome)
-        val request = transport.requests.single()
+        val request = transport.requests.single { it.method == "GET" }
         assertEquals("GET", request.method)
         assertEquals("https://pc.example.org/k3y/v1/models", request.url)
         assertEquals("Bearer secret", request.headers["Authorization"])
@@ -457,7 +457,7 @@ class AmberCatalogTest {
                 capabilities = EngineCapabilities(TrustLevel.CLOUD, needsApiKey = false),
             )
             engine.transcribe(PcmAudio(ShortArray(16_000)), TranscribeOptions()).getOrThrow()
-            val parts = assertIs<HttpBody.Multipart>(transport.requests.single().body).parts
+            val parts = assertIs<HttpBody.Multipart>(transport.requests.single { it.method == "POST" }.body).parts
             assertEquals(model, parts.filterIsInstance<MultipartPart.Field>().single { it.name == "model" }.value)
         }
     }
@@ -475,7 +475,7 @@ class AmberCatalogTest {
             apiKeyProvider = { null },
         )
         cleanup.clean("hallo welt").getOrThrow()
-        val request = transport.requests.single()
+        val request = transport.requests.single { it.method == "POST" }
         assertEquals("http://192.168.1.20:8765/k3y/v1/chat/completions", request.url)
         val body = Json.parseToJsonElement(assertIs<HttpBody.Bytes>(request.body).bytes.decodeToString()).jsonObject
         assertEquals(model, body["model"]!!.jsonPrimitive.content)

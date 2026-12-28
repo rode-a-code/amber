@@ -67,6 +67,13 @@ internal class RunTrace(val route: String) {
 
     /** Whether the server connection opened during the recording was ready for the upload. */
     var connection: String? = null
+
+    /**
+     * What the reads of the field's input connection came to while the run recorded and
+     * transcribed ([app.amethyst.core.insert.InputProbe]): "input connection: 3 ok, 1 null,
+     * 0 failed". Explains an insertion that failed or had to find the field again.
+     */
+    var probe: String? = null
     private var cpuGroup: String? = null
     private var importance: Int? = null
 
@@ -158,6 +165,7 @@ internal class RunTrace(val route: String) {
         cleanup?.let(::add)
         upload?.let(::add)
         connection?.let(::add)
+        probe?.let(::add)
         servedBy?.let { add("enclave $it") }
         // The whisper thread's own group says more than the caller's, when there is one.
         whisperScheduling?.let(::add) ?: cpuGroup?.let { add("CPU group $it") }

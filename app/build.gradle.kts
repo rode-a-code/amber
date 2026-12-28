@@ -36,11 +36,16 @@ android {
         // The app is sayEmber; the code keeps its old namespace (app.amethyst), which nobody sees.
         // Was app.amber until 2026-11-17 (renamed before the first store release; a fresh
         // install either way - OtherAmbers spots the old one).
-        applicationId = "com.embersay"
+        // The Rode fork installs beside the original sayEmber: its own application id, namespace kept.
+        applicationId = "com.embersay.rode"
         minSdk = 28
         targetSdk = 36
-        versionCode = 80
-        versionName = "0.37.0"
+        // The fork numbers its releases from 1.0.0, on upstream sayEmber 0.37.0 (29618a5): the app
+        // compares three numbers and ignores a suffix (AppVersion), so "0.37.0-rode2" was never newer
+        // than "0.37.0-rode1". versionCode = major * 10000 + minor * 100 + patch, so it rises with
+        // every part; the tag of a release is v<versionName>.
+        versionCode = 1 * 10000 + 0 * 100 + 1
+        versionName = "1.0.1"
 
         ndk {
             // Phones only. Every arm64 device is covered, and leaving out x86/armv7 keeps the
@@ -84,9 +89,11 @@ android {
     /**
      * Release builds come out unsigned and are signed with the release key by
      * tools/sign-release.sh. A local keystore.properties (gitignored: keystore file, alias,
-     * both passwords) still signs here, should one ever be wanted.
+     * both passwords) still signs here, should one ever be wanted. tools/rode-build.sh of the Rode
+     * fork names that file through RODE_KEYSTORE_PROPERTIES; without it, this is the one at the root.
      */
-    val releaseKey = rootProject.file("keystore.properties").takeIf { it.exists() }?.let { file ->
+    val releaseKey = (System.getenv("RODE_KEYSTORE_PROPERTIES")?.let { rootProject.file(it) } ?: rootProject.file("keystore.properties"))
+        .takeIf { it.exists() }?.let { file ->
         Properties().apply { file.inputStream().use(::load) }
     }
     signingConfigs {

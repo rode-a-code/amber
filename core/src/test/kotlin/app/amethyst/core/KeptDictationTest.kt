@@ -46,9 +46,16 @@ class KeptDictationTest {
             Problem.NoConnection("Groq"), Problem.NoAnswerInTime("Groq"), Problem.KeyRejected("Groq"), Problem.NoApiKey("Groq"),
             Problem.NoCredit("Groq"), Problem.ServerError(500, "Groq"), Problem.ServiceDown(503), Problem.RateLimited,
             Problem.ModelNotOnServer("whisper-large-v3", "Groq"), Problem.AddressNotFound, Problem.AnswerUnreadable("Groq"), null,
+            Problem.RecordingTooLong,
         )) {
             assertTrue(KeptDictation.worthTryingAgain(why), why.toString())
         }
+    }
+
+    @Test
+    fun `a recording too long for a server is kept for Try again - the next speech recognition may take it`() {
+        assertTrue(kept.keepRecording(audio(2.0), Problem.RecordingTooLong))
+        assertTrue(KeptDictation.toastSaysTryAgain(Problem.RecordingTooLong))
     }
 
     @Test
@@ -74,7 +81,7 @@ class KeptDictationTest {
     @Test
     fun `a failure the same recording would meet again is not`() {
         for (why in listOf(
-            Problem.NothingRecognized, Problem.NoSpeechHeard, Problem.RecordingTooLong, Problem.AudioFormatRefused,
+            Problem.NothingRecognized, Problem.NoSpeechHeard, Problem.AudioFormatRefused,
             Problem.ProcessorTooOld, Problem.UnencryptedRefused, Problem.EnclaveOtherAddress, Problem.EnclaveCannotBind,
             Problem.NotToVerifiedEnclave(Problem.Payload.RECORDING), Problem.EnclaveNotVerified("Tinfoil", Problem.Payload.RECORDING),
             Problem.EnclaveKeyMismatch("Tinfoil", Problem.Payload.RECORDING), Problem.RecordsByItself("Android"),

@@ -1,5 +1,7 @@
 package app.amethyst.core.audio
 
+import app.amethyst.core.settings.CaptureSettings
+
 /**
  * Decides when a dictation has ended, from per-frame loudness alone.
  *
@@ -129,7 +131,7 @@ data class VadConfig(
     val minManualSpeechMs: Int = 120,
     val silenceTimeoutMs: Int = 900,
     /** The longest recording; see CaptureSettings.maxDurationMs. */
-    val maxDurationMs: Int = 300_000,
+    val maxDurationMs: Int = CaptureSettings.LONGEST_DEFAULT_MS,
     /** Give up if nothing at all was said - the bubble was tapped by accident. */
     val noSpeechTimeoutMs: Int = 4_000,
     val calibrationFrames: Int = 15,

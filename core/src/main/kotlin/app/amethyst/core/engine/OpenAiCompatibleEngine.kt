@@ -1,5 +1,6 @@
 package app.amethyst.core.engine
 
+import app.amethyst.core.audio.BlockedAudio
 import app.amethyst.core.audio.PcmAudio
 import app.amethyst.core.engine.whisper.WhisperInput
 import app.amethyst.core.engine.whisper.WhisperOutput
@@ -110,6 +111,12 @@ class OpenAiCompatibleEngine(
             )
         }
 
+        // The user's own server is asked first whether it is there at all ([connectLimitMs]):
+        // when it is not, the phone's model starts within two seconds, not fifteen.
+        connectLimitMs?.let { limit ->
+            channel.answersWithin(apiRoot(baseUrl), limit).getOrElse { return Result.failure(it) }
+        }
+
         val prompt = OwnWords.prompt(options.vocabularyHint?.takeIf { capabilities.vocabulary }, options.precedingText)
 
         val deadlineMs = cappedWaitMs(answerDeadlineMs(expectedMs(audio.durationMs)), audio.durationMs)
@@ -129,7 +136,7 @@ class OpenAiCompatibleEngine(
                 buildList {
                     add(
                         compressed?.let { MultipartPart.FilePart("file", it.fileName, it.mimeType, it.bytes) }
-                            ?: MultipartPart.FilePart("file", "dictation.wav", "audio/wav", audio.toWav()),
+                            ?: wavPart(audio),
                     )
                     add(MultipartPart.Field("model", modelId))
                     add(MultipartPart.Field("response_format", "json"))
@@ -209,12 +216,32 @@ class OpenAiCompatibleEngine(
                     ?.filter { it in ' '..'~' }?.take(SERVED_BY_CHARS),
                 upload = UploadReport(
                     oggOpus = compressed != null,
-                    bytes = compressed?.bytes?.size ?: (PcmAudio.WAV_HEADER_SIZE + audio.samples.size * 2),
+                    bytes = compressed?.bytes?.size ?: audio.wavSize().toInt(),
                     opusRefused = opusRefused,
                 ),
             ),
         )
     }
+
+    /**
+     * How long a request to the user's own server waits for any sign of it at all - a HEAD to
+     * the API root that must get any HTTP answer within it ([SecureChannel.answersWithin]), DNS
+     * and every address included - when it is down, the phone's model may start at once. Null
+     * for a public provider, which is asked as before: fifteen seconds are worth waiting out for
+     * a service that is merely slow. Once the server answered, the recording has the request's
+     * whole time ([requestTimeoutMs]).
+     */
+    private val connectLimitMs: Long? =
+        if (ServerProviders.isPrivateHost(runCatching { java.net.URI(baseUrl.trim()).host }.getOrNull())) PRIVATE_CONNECT_LIMIT_MS else null
+
+    /**
+     * The recording as WAV in the request: one array for a dictation of ordinary length; a
+     * long one ([BlockedAudio]) as a stream read from where it lies - an hour is 115 MB, too
+     * much to hold twice.
+     */
+    private fun wavPart(audio: PcmAudio): MultipartPart =
+        if (audio is BlockedAudio) MultipartPart.StreamPart("file", "dictation.wav", "audio/wav", audio.wavSize(), audio::wavStream)
+        else MultipartPart.FilePart("file", "dictation.wav", "audio/wav", audio.toWav())
 
     /**
      * [request] through the channel, given up when no answer came [deadlineMs] after its upload
@@ -325,6 +352,16 @@ class OpenAiCompatibleEngine(
 
         /** The shortest wait for an answer after the upload ([answerDeadlineMs]). */
         const val MIN_ANSWER_WAIT_MS = 10_000L
+
+        /**
+         * How long a request to the user's own server waits for any answer from it at all
+         * ([SecureChannel.answersWithin]) - then the phone takes the recording. Only that first
+         * sign: once the server answered, the request has its whole time ([requestTimeoutMs]),
+         * so a slow transcription is never cut off. The warm-up of the bubble tap keeps a
+         * longer limit ([SecureChannel.warmUp]), so a sleeping tunnel can wake while the user
+         * speaks; no request waits for it.
+         */
+        const val PRIVATE_CONNECT_LIMIT_MS = 2_000L
 
         /**
          * A voice command's passes, one language each: it takes one code per request, and each

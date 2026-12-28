@@ -8,7 +8,7 @@
             android:exported="true"
             android:permission="android.permission.DUMP">
             <intent-filter>
-                <action android:name="com.embersay.debug.INSERT" />
+                <action android:name="com.embersay.rode.debug.INSERT" />
             </intent-filter>
         </receiver>
         <receiver
@@ -16,7 +16,7 @@
             android:exported="true"
             android:permission="android.permission.DUMP">
             <intent-filter>
-                <action android:name="com.embersay.debug.COMMAND" />
+                <action android:name="com.embersay.rode.debug.COMMAND" />
             </intent-filter>
         </receiver>
     </application>

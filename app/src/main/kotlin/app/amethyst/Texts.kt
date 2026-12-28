@@ -422,6 +422,8 @@ object Texts {
                 else -> problem(this, said)
             }
             FallbackNotice.NoConnection -> getString(R.string.fallback_no_connection, name)
+            // A 413 the phone made good: the takeover, not what the server said - the recording is fine.
+            FallbackNotice.RecordingTooLong -> getString(R.string.fallback_recording_too_long, name)
             FallbackNotice.NoAnswerOnPhone -> getString(R.string.fallback_no_answer_on_phone)
             // Only after a server failed, where the server it stood in for is known.
             FallbackNotice.OtherServer -> getString(R.string.fallback_other_server, from?.let { engineName(this, it) }.orEmpty(), name)

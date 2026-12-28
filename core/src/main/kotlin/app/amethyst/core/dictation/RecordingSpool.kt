@@ -1,19 +1,21 @@
 package app.amethyst.core.dictation
 
 import app.amethyst.core.audio.PcmAudio
+import app.amethyst.core.capture.PcmAccumulator
 import app.amethyst.core.history.HistoryKeep
 import app.amethyst.core.history.HistoryLock
 import app.amethyst.core.history.HistoryRetention
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.EOFException
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.Collections
+import java.util.IdentityHashMap
 
 /**
  * A dictation's recording on disk while it runs, so a process killed meanwhile - Android ending
@@ -32,7 +34,9 @@ import java.nio.ByteOrder
  * - after the run, only while [KeptDictation] keeps that very recording for "Try again" -
  *   for as long as there: its time is written beside it, and once [KeptDictation] lets go of it
  *   (its words came, its time is up, a newer one took its place, everything was forgotten:
- *   [sync]) it goes. A dictation whose words came, and a cancel while listening, leave nothing;
+ *   [sync]) it goes - unless a run is using it just then ([using]): an hour takes longer on
+ *   the phone than the ten minutes a kept recording lasts, and a kill meanwhile must still
+ *   find it. A dictation whose words came, and a cancel while listening, leave nothing;
  * - a leftover of an earlier process for [MAX_AGE_MS] (24 hours) from its start, a kept one no
  *   longer than its kept time - a clock set back ends it at once, it cannot keep one longer. Only
  *   the newest is offered; older ones go. What is past its time goes at every start and whenever
@@ -145,7 +149,7 @@ class RecordingSpool(
         }
     }
 
-    /** The recording [KeptDictation] keeps, [audio], and its file - with the [writer] that may still add its last chunk. */
+    /** A recording on disk - the one [KeptDictation] keeps, or one a run uses - and its file, with the [writer] that may still add its last chunk. */
     private class Kept(val file: File, val audio: PcmAudio, val writer: Writer?)
 
     /** This process's files: never a leftover. */
@@ -154,7 +158,10 @@ class RecordingSpool(
     /** The runs' writers not closed yet: [deleteAll] stops them. */
     private val writers = mutableListOf<Writer>()
 
-    private var keptFile: Kept? = null
+    private val held = mutableListOf<Kept>()
+
+    /** The recordings a run set about ([using]) and has not let go of: their files stay, kept or not. */
+    private val using: MutableSet<PcmAudio> = Collections.newSetFromMap(IdentityHashMap())
 
     private val _changes = MutableStateFlow(0L)
 
@@ -180,12 +187,12 @@ class RecordingSpool(
 
     /**
      * [writer]'s run ended: its file stays while [KeptDictation] keeps the run's recording for
-     * "Try again" - then for as long as there - and goes otherwise.
+     * "Try again" - then for as long as there - or while a run uses it, and goes otherwise.
      */
     @Synchronized
     fun ended(writer: Writer) {
         val audio = writer.audio
-        if (audio != null && kept.recording() === audio) {
+        if (audio != null && (kept.recording() === audio || audio in using)) {
             hold(Kept(writer.file, audio, writer))
         } else {
             writer.close()
@@ -193,17 +200,30 @@ class RecordingSpool(
         }
     }
 
-    /** [KeptDictation] changed: the kept file follows - its time written anew, or gone with the recording it held. */
+    /**
+     * A run set about [audio] - a kept recording recognized again: its file stays until
+     * [released], whatever [KeptDictation] lets go of meanwhile, however long an hour takes on
+     * the phone. A kill during the run still finds it on Home.
+     */
+    @Synchronized
+    fun using(audio: PcmAudio) {
+        using += audio
+        held.filter { it.audio === audio }.forEach { writeUsing(it.file) }
+    }
+
+    /** The run with [audio] is over: its file follows [KeptDictation] again. */
+    @Synchronized
+    fun released(audio: PcmAudio) {
+        using -= audio
+        sync()
+    }
+
+    /** [KeptDictation] changed: every file follows - its time written anew, or gone with the recording it held. */
     @Synchronized
     fun sync() {
-        val current = keptFile ?: return
-        val audio = kept.recording()
-        if (audio !== current.audio) {
-            drop(current)
-            keptFile = null
-        } else {
-            writeUntil(current.file)
-        }
+        val keptAudio = kept.recording()
+        held.filter { it.audio !== keptAudio && it.audio !in using }.forEach(::drop)
+        held.forEach { follow(it, keptAudio) }
     }
 
     /**
@@ -287,18 +307,26 @@ class RecordingSpool(
     fun deleteAll() {
         writers.forEach { it.close() }
         writers.clear()
-        keptFile = null
+        held.clear()
+        using.clear()
         dir.listFiles().orEmpty().filter { it.isFile }.forEach { it.delete() }
         changed()
     }
 
     private fun hold(next: Kept) {
-        keptFile?.takeIf { it.file != next.file }?.let(::drop)
-        keptFile = next
-        writeUntil(next.file)
+        held.filter { it.file != next.file && it.audio !in using }.forEach(::drop)
+        held.removeAll { it.file == next.file }
+        held += next
+        follow(next, kept.recording())
+    }
+
+    /** The time a held file lives until: the run's while a run uses it, else the kept recording's. */
+    private fun follow(file: Kept, keptAudio: PcmAudio?) {
+        if (file.audio in using) writeUsing(file.file) else if (file.audio === keptAudio) writeUntil(file.file)
     }
 
     private fun drop(gone: Kept) {
+        held -= gone
         if (gone.writer != null) {
             gone.writer.close()
             writers -= gone.writer
@@ -310,6 +338,16 @@ class RecordingSpool(
     private fun writeUntil(file: File) {
         val until = kept.expiresAt() ?: return
         runCatching { untilFile(file).writeText(until.toString()) }
+    }
+
+    /**
+     * While a run uses the file it lives as long as a leftover does, a day: a kill during the
+     * run still finds it. Written anew whenever [KeptDictation] changes ([follow]): a recording
+     * kept again while the run goes on - the server is down once more - keeps the day, not the
+     * ten minutes a kept recording otherwise lasts, which an hour on the phone outlasts.
+     */
+    private fun writeUsing(file: File) {
+        runCatching { untilFile(file).writeText((clock() + MAX_AGE_MS).toString()) }
     }
 
     /**
@@ -331,7 +369,9 @@ class RecordingSpool(
             if (!magic.contentEquals(MAGIC) || input.readByte() != VERSION) return null
             val sampleRate = input.readInt()
             if (sampleRate <= 0) return null
-            val out = ByteArrayOutputStream()
+            // Chunk by chunk into an accumulator: an hour's recording is kept in blocks, never
+            // copied whole ([PcmAccumulator.build]).
+            val out = PcmAccumulator(sampleRate)
             var index = 0
             while (true) {
                 val size = try {
@@ -347,17 +387,12 @@ class RecordingSpool(
                     break
                 }
                 val plain = lock.open(HistoryRetention.day(startedAt), sealed, associated(startedAt, sampleRate, index)) ?: break
-                out.write(plain)
+                val samples = ShortArray(plain.size / 2)
+                ByteBuffer.wrap(plain).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(samples)
+                out.append(samples, samples.size)
                 index++
             }
-            val bytes = out.toByteArray()
-            if (bytes.size < 2) {
-                null
-            } else {
-                val samples = ShortArray(bytes.size / 2)
-                ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(samples)
-                PcmAudio(samples, sampleRate)
-            }
+            out.build().takeUnless { it.isEmpty() }
         }
     } catch (e: java.io.IOException) {
         null

@@ -240,12 +240,21 @@ class HttpIntegrationTest {
             runCatching {
                 listener.accept().use { socket ->
                     val input = socket.getInputStream().buffered()
+                    // The HEAD that asks whether the server is there is answered; the recording
+                    // goes over the same connection and gets silence.
                     var length = 0
-                    while (true) {
-                        val line = generateSequence { input.read().takeIf { it >= 0 && it != '\n'.code } }
-                            .map { it.toChar() }.joinToString("").trimEnd('\r')
-                        if (line.isEmpty()) break
-                        if (line.startsWith("Content-Length:", ignoreCase = true)) length = line.substringAfter(':').trim().toInt()
+                    for (served in 1..2) {
+                        length = 0
+                        while (true) {
+                            val line = generateSequence { input.read().takeIf { it >= 0 && it != '\n'.code } }
+                                .map { it.toChar() }.joinToString("").trimEnd('\r')
+                            if (line.isEmpty()) break
+                            if (line.startsWith("Content-Length:", ignoreCase = true)) length = line.substringAfter(':').trim().toInt()
+                        }
+                        if (served == 1) {
+                            socket.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n".toByteArray())
+                            continue
+                        }
                     }
                     whole.set(length > 0 && input.readNBytes(length).size == length)
                     // Silence until the client closes: read() then ends.

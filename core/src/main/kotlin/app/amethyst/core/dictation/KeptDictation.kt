@@ -15,7 +15,8 @@ import kotlinx.coroutines.flow.asStateFlow
  * not lose it.
  *
  * Kept for [keepMs] (10 minutes), one at a time - the last failed one; a recording longer than
- * [MAX_RECORDING_MS] is not kept (five minutes of 16 kHz mono are about 10 MB). Gone after the
+ * [MAX_RECORDING_MS] is not kept (an hour of 16 kHz mono is about 115 MB, in blocks: it is
+ * never copied as a whole). Gone after the
  * time, after any dictation whose words came ([textRecognized]) - they are kept for Insert
  * again and Copy last even when they could not go in - or when cleared ([clear]).
  *
@@ -92,7 +93,7 @@ class KeptDictation(
     fun keepRecovered(audio: PcmAudio): Boolean = keepLocked(audio)
 
     private fun keepLocked(audio: PcmAudio, unheard: Boolean = false): Boolean {
-        if (!keeping || audio.durationMs > MAX_RECORDING_MS || audio.samples.isEmpty()) return false
+        if (!keeping || audio.durationMs > MAX_RECORDING_MS || audio.isEmpty()) return false
         recording = Recording(audio, clock(), unheard)
         changed()
         return true
@@ -167,8 +168,8 @@ class KeptDictation(
         /** How long a failed recording is kept: long enough to find a signal, short enough to forget. */
         const val KEEP_MS = 10 * 60 * 1000L
 
-        /** The longest recording kept, a little over the longest one Amber records (five minutes). */
-        const val MAX_RECORDING_MS = 330_000L
+        /** The longest recording kept, a little over the longest one Amber records (an hour). */
+        const val MAX_RECORDING_MS = 3_630_000L
 
         /** A recording without speech is kept only when longer than this: shorter is a slip of the finger. */
         const val MIN_UNHEARD_MS = 1_000L
@@ -180,12 +181,14 @@ class KeptDictation(
          * a key missing or refused, no credit, a model gone from the server, a wrong address, an
          * answer that could not be read, a dictation the user stopped after the recording ended,
          * a model on the phone that ran out of memory or failed (let go of at once, so the next go
-         * loads it afresh, or the one set by then). [why] null is the run's time limit: worth it.
+         * loads it afresh, or the one set by then), a recording too long for the server that
+         * refused it ([Problem.RecordingTooLong]: the speech recognition set then may take
+         * it, and the recording on disk stays until it does). [why] null is the run's time limit: worth it.
          *
-         * Not after anything else: nothing heard, a recording too long or in a format a server
-         * refuses, a processor too old, an enclave that could not be verified, an unencrypted
-         * address refused, a recognizer that records by itself - the same recording would fail
-         * the same way, and "Try again" would go round in circles.
+         * Not after anything else: nothing heard, a recording in a format a server refuses, a
+         * processor too old, an enclave that could not be verified, an unencrypted address
+         * refused, a recognizer that records by itself - the same recording would fail the same
+         * way, and "Try again" would go round in circles.
          *
          * The toast names the reason before "Try again": `tools/check_strings.py` reads this list
          * to keep every such toast within two lines.
@@ -206,6 +209,7 @@ class KeptDictation(
             Problem.Cancelled,
             Problem.OutOfMemory,
             Problem.LocalModelFailed,
+            Problem.RecordingTooLong,
             -> true
             else -> false
         }

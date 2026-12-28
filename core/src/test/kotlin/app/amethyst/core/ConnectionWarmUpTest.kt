@@ -88,6 +88,19 @@ class ConnectionWarmUpTest {
     }
 
     @Test
+    fun `the own server's warm-up may take longer than a public provider's`() = runTest {
+        // A Tailscale tunnel wakes on the first packet: fifteen seconds, most of a short dictation.
+        for (address in listOf("https://server.example-tailnet.ts.net:8790/v1", "http://192.168.1.20:8080/v1", "http://nas/v1")) {
+            val own = FakeHttpTransport { HttpResponse(200, ByteArray(0)) }
+            assertTrue(engine(own, address).warmUp().isSuccess, address)
+            assertEquals(SecureChannel.PRIVATE_WARM_UP_TIMEOUT_MS, own.requests.single().timeoutMs, address)
+        }
+        val public = FakeHttpTransport { HttpResponse(200, ByteArray(0)) }
+        engine(public).warmUp()
+        assertEquals(5_000, public.requests.single().timeoutMs)
+    }
+
+    @Test
     fun `an enclave is verified and its pinned connection opened - nothing goes out unpinned`() = runTest {
         val transport = FakePinnableTransport(serverKey = keyA) { HttpResponse(404, ByteArray(0)) }
         val verifier = Verifier(keyA)

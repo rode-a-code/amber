@@ -21,6 +21,8 @@ app/release/
 CLAUDE.local.md
 # tools/sign-release.sh settings for this machine: signing host and paths.
 tools/sign-release.local
+# tools/rode-build.sh and tools/rode-release.sh settings for this machine: checkouts and keys.
+tools/rode-build.local
 .idea/
 .kotlin/
 .cxx/

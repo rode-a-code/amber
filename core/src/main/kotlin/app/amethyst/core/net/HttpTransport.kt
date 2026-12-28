@@ -1,5 +1,7 @@
 package app.amethyst.core.net
 
+import java.io.InputStream
+
 /**
  * The minimum HTTP surface the engines need, as an interface.
  *
@@ -8,6 +10,13 @@ package app.amethyst.core.net
  */
 interface HttpTransport {
     suspend fun execute(request: HttpRequest): HttpResponse
+
+    /**
+     * Drops the connections kept idle for reuse, after the server did not answer
+     * ([SecureChannel.answersWithin]): one pooled that died would else be tried first by the
+     * next request. A transport that keeps none has nothing to do.
+     */
+    fun evictIdleConnections() {}
 }
 
 /**
@@ -49,6 +58,19 @@ sealed interface MultipartPart {
         val fileName: String,
         val contentType: String,
         val bytes: ByteArray,
+    ) : MultipartPart
+
+    /**
+     * A file too large for one array - the WAV of a long recording, read through
+     * [app.amethyst.core.audio.PcmAudio.wavStream]: [length] bytes, opened afresh each time the
+     * body is written, as a transport does when it sends the request again on a fresh connection.
+     */
+    class StreamPart(
+        override val name: String,
+        val fileName: String,
+        val contentType: String,
+        val length: Long,
+        val open: () -> InputStream,
     ) : MultipartPart
 }
 

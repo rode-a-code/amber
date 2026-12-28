@@ -110,7 +110,8 @@ data class CaptureSettings(
     val minSpeechMs: Int = 350,
     /**
      * The longest recording; reaching it ends the recording as a tap would, and what was said
-     * is sent. Five minutes since schema 13 (two before), see [LONGEST_DEFAULT_MS].
+     * is sent. An hour: a safety net for a recording forgotten in a pocket, not a limit anyone
+     * dictates against, see [LONGEST_DEFAULT_MS].
      */
     val maxDurationMs: Int = LONGEST_DEFAULT_MS,
     val stripFillers: Boolean = true,
@@ -172,11 +173,22 @@ data class CaptureSettings(
         /** How long to wait for a first word with auto-stop off: time to think before speaking. */
         const val NO_SPEECH_TIMEOUT_MANUAL_MS = 12_000
 
-        /** The longest recording a new install - and an install that kept the old default - has. */
-        const val LONGEST_DEFAULT_MS = 300_000
+        /** The longest recording a new install - and an install that kept an old default - has. */
+        const val LONGEST_DEFAULT_MS = 3_600_000
 
         /** Until schema 13 the default; an install that still has it gets [LONGEST_DEFAULT_MS]. */
         const val OLD_LONGEST_DEFAULT_MS = 120_000
+
+        /**
+         * The longest recordings the Settings slider offers, 30 s to 5 min in steps of 30 s,
+         * then 6 min to an hour in steps of 6 min - twenty ticks cover the whole range, and
+         * [LONGEST_DEFAULT_MS] is the last. A stored value off the grid keeps its place:
+         * [longestStep] finds the step it sits at.
+         */
+        val LONGEST_STEPS_MS: List<Int> = (30..300 step 30).map { it * 1000 } + (6..60 step 6).map { it * 60_000 }
+
+        /** Where [maxDurationMs] sits on [LONGEST_STEPS_MS]: the last step not above it. */
+        fun longestStep(maxDurationMs: Int): Int = LONGEST_STEPS_MS.indexOfLast { it <= maxDurationMs }.coerceAtLeast(0)
 
         /** A cold local model loading, with room to spare. */
         private const val LOCAL_LOAD_MS = 60_000L
@@ -593,8 +605,10 @@ private fun migrateBubblePlace(bubble: BubbleSettings): BubbleSettings =
     if (bubble.edgeY == BubbleSettings.OLD_DEFAULT_EDGE_Y) bubble.copy(edgeY = BubbleSettings.DEFAULT_EDGE_Y) else bubble
 
 /**
- * Version 13: two minutes cut a dictation off mid-sentence. The old default becomes five
- * minutes; a longest recording the user chose stays as it is.
+ * Version 13: two minutes cut a dictation off mid-sentence. The old default becomes the
+ * longest recording of today ([CaptureSettings.LONGEST_DEFAULT_MS]); a longest recording the
+ * user chose stays as it is. No step of its own for the hour this fork records: its settings
+ * start empty, so every install has the hour as the default from the first run on.
  */
 private fun migrateCapture(capture: CaptureSettings): CaptureSettings =
     if (capture.maxDurationMs == CaptureSettings.OLD_LONGEST_DEFAULT_MS) {

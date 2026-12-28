@@ -94,17 +94,16 @@ class WhisperCppEngine(
         options: TranscribeOptions,
     ): Result<Transcript> {
         val startedAt = clock()
-        val samples = WhisperInput.prepare(audio)
         // A long recording in pieces cut at pauses ([LongAudio]), each a request of its own:
         // the text so far is the next one's prompt, and the language the first was heard in
-        // holds for the rest - as for chunks recognized while speaking.
-        val pieces = LongAudio.pieces(samples)
+        // holds for the rest - as for chunks recognized while speaking. Converted one piece
+        // at a time, inside the guard: an hour as floats would be 230 MB.
+        val pieces = WhisperInput.pieceRanges(audio)
         var language = WhisperInput.languageFor(options.languageTag)
         var detected: String? = null
         val texts = mutableListOf<String>()
         val raws = mutableListOf<String>()
-        for (piece in pieces) {
-            val part = if (pieces.size == 1) samples else samples.copyOfRange(piece.first, piece.last + 1)
+        for (range in pieces) {
             val before = if (texts.isEmpty()) options.precedingText else ChunkedTranscription.join(texts).takeLast(ChunkedTranscription.PROMPT_CHARS)
             // The user's own words first, so the text before - which matters more - is what
             // whisper.cpp keeps of a prompt that is too long.
@@ -116,6 +115,7 @@ class WhisperCppEngine(
             currentCoroutineContext().ensureActive()
             val (raw, heard) = abortable {
                 guarded("transcribe") {
+                    val part = WhisperInput.piece(audio, range)
                     runtime.transcribe(
                         samples = part,
                         language = language,

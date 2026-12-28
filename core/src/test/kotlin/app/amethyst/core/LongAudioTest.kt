@@ -1,7 +1,9 @@
 package app.amethyst.core
 
+import app.amethyst.core.audio.BlockedAudio
 import app.amethyst.core.audio.LongAudio
 import app.amethyst.core.audio.PcmAudio
+import app.amethyst.core.capture.PcmAccumulator
 import app.amethyst.core.engine.SttFailure
 import app.amethyst.core.engine.TranscribeOptions
 import app.amethyst.core.engine.sherpa.ParakeetEngine
@@ -76,6 +78,11 @@ class LongAudioTest {
 
     private fun pcm(ms: Int) = PcmAudio(ShortArray((ms.toLong() * rate / 1000).toInt()) { i -> (8_000 * sin(i / 9.0)).toInt().toShort() })
 
+    /** [pcm] as a long recording is kept once the recorder hands it over: in blocks. */
+    private fun blocked(ms: Int): PcmAudio = PcmAccumulator(rate).apply {
+        append(ShortArray((ms.toLong() * rate / 1000).toInt()) { i -> (8_000 * sin(i / 9.0)).toInt().toShort() })
+    }.build()
+
     private fun whisper(runtime: WhisperRuntime) =
         WhisperCppEngine("local-whisper", "Whisper", "/models/w.bin", runtime, threads = 4, shortContext = true, clock = { 0L })
 
@@ -110,6 +117,31 @@ class LongAudioTest {
     }
 
     @Test
+    fun `a recording kept in blocks is heard piece by piece, as one array would be`() = runTest {
+        val blocked = assertIs<BlockedAudio>(blocked(300_000))
+        val whole = Whisper()
+        whisper(whole).transcribe(pcm(300_000), TranscribeOptions(languageTag = "de,en"))
+        val inBlocks = Whisper()
+        val transcript = whisper(inBlocks).transcribe(blocked, TranscribeOptions(languageTag = "de,en")).getOrThrow()
+        assertEquals(whole.calls, inBlocks.calls, "the same pieces, prompts and languages")
+        assertTrue(transcript.text.startsWith("Teil 1. Teil 2."))
+
+        val sizes = mutableListOf<Int>()
+        val runtime = object : TransducerRuntime {
+            override fun ensureLoaded(modelDir: String) = Unit
+            override fun transcribe(samples: FloatArray): String {
+                sizes += samples.size
+                return " Satz ${sizes.size}. "
+            }
+        }
+        val heard = ParakeetEngine("local-parakeet", "Parakeet", "/models/p", runtime, clock = { 0L }).transcribe(blocked, TranscribeOptions()).getOrThrow()
+        assertTrue(sizes.size in 12..14)
+        assertTrue(sizes.all { it <= LongAudio.PIECE_MS * rate / 1000 })
+        assertEquals(300 * rate, sizes.sum())
+        assertTrue(heard.text.startsWith("Satz 1. Satz 2."))
+    }
+
+    @Test
     fun `parakeet never gets more than one piece at a time`() = runTest {
         val sizes = mutableListOf<Int>()
         val runtime = object : TransducerRuntime {
@@ -125,5 +157,37 @@ class LongAudioTest {
         assertTrue(sizes.all { it <= LongAudio.PIECE_MS * rate / 1000 })
         assertEquals(300 * rate, sizes.sum())
         assertTrue(transcript.text.startsWith("Satz 1. Satz 2."))
+    }
+
+    /** [ms] of audio at 16 kHz held nowhere: every stretch is made as it is asked for, and the asks are kept. */
+    private class Synthesized(private val ms: Int) : PcmAudio(PcmAudio.noSamples(), 16_000) {
+        val asks = mutableListOf<IntRange>()
+        override val frameCount: Int get() = ms * 16
+        override fun piece(from: Int, to: Int): ShortArray {
+            asks += from until to
+            return ShortArray(to - from) { i -> (8_000 * sin((from + i) / 9.0)).toInt().toShort() }
+        }
+        override fun isEmpty() = false
+        override fun rms(): Double = 0.1
+    }
+
+    @Test
+    fun `an hour is converted one piece at a time - the largest stretch read at once is one piece`() = runTest {
+        val piece = LongAudio.PIECE_MS * rate / 1000
+        val search = LongAudio.SEARCH_MS * rate / 1000
+        for (engine in listOf<app.amethyst.core.engine.SttEngine>(whisper(Whisper()), ParakeetEngine("local-parakeet", "Parakeet", "/models/p", object : TransducerRuntime {
+            override fun ensureLoaded(modelDir: String) = Unit
+            override fun transcribe(samples: FloatArray): String = " Satz. "
+        }, clock = { 0L }))) {
+            val audio = Synthesized(3_600_000)
+            engine.transcribe(audio, TranscribeOptions(languageTag = "en")).getOrThrow()
+            val lengths = audio.asks.map { it.last + 1 - it.first }
+            // What is held at once: the piece being converted, and before it the last three
+            // seconds a cut was looked for - never the hour, which as floats would be 230 MB.
+            assertTrue(lengths.all { it <= piece }, "the longest stretch read at once: ${lengths.max()} samples, a piece is $piece")
+            val pieces = lengths.filter { it > search }
+            assertTrue(pieces.size >= 140, "an hour in pieces: ${pieces.size}")
+            assertTrue(pieces.sum() in (audio.frameCount - search).toLong()..audio.frameCount.toLong(), "every sample once, in a piece")
+        }
     }
 }

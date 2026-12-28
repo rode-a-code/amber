@@ -10,7 +10,7 @@
     <string name="problem_key_rejected">%1$s rejected the API key. Check or replace it.</string>
     <string name="problem_address_not_found">Server address not found.</string>
     <string name="problem_model_not_on_server">%1$s doesn\'t offer %2$s.</string>
-    <string name="problem_recording_too_long">The recording is too long for this service.</string>
+    <string name="problem_recording_too_long">Recording too long for this service.</string>
     <string name="problem_audio_format_refused">The service doesn\'t accept this audio format.</string>
     <string name="problem_cancelled">Stopped</string>
     <string name="problem_rate_limited">Too many requests. Wait a moment.</string>

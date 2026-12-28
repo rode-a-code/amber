@@ -28,6 +28,7 @@
 
     <string name="fallback_server_too_slow">Server zu langsam. Der Text wurde auf dem Handy erkannt.</string>
     <string name="fallback_no_connection">Keine Verbindung. Auf dem Handy mit %1$s erkannt.</string>
+    <string name="fallback_recording_too_long">Aufnahme zu lang. Auf dem Handy mit %1$s erkannt.</string>
     <string name="fallback_no_answer_on_phone">Keine Antwort. Auf dem Handy erkannt, Aufnahme vielleicht beim Server.</string>
     <string name="fallback_other_server">%1$s antwortete nicht. Stattdessen mit %2$s erkannt.</string>
     <string name="fallback_model_on_phone_failed">%1$s lief nicht. Stattdessen mit %2$s erkannt.</string>

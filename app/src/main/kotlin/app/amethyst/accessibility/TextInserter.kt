@@ -32,6 +32,7 @@ import app.amethyst.core.insert.FieldText
 import app.amethyst.core.insert.FieldWindow
 import app.amethyst.core.insert.InsertionEngine
 import app.amethyst.core.insert.InsertionOutcome
+import app.amethyst.core.insert.InputProbe
 import app.amethyst.core.insert.InputTarget
 import app.amethyst.core.insert.SeenField
 import app.amethyst.core.insert.TargetCheck
@@ -594,6 +595,40 @@ class TextInserter(
                     FieldWindow.of(around.text, around.selectionStart, around.selectionEnd, around.offset, askedBefore = before)
                 }
             }.getOrNull()
+        }
+
+        /**
+         * One cheap read of the field the service's input method is bound to, for a probe
+         * while a dictation records or is transcribed ([InputProbe]): whether the connection
+         * the insertion will type through still answers. Only the connection of [target] - the
+         * dictation's app and, from Android 13, its field - whose node has the focus and is no
+         * password field by what it says itself: a Compose password field may ask for a plain
+         * keyboard, so the editor's input type alone says nothing
+         * ([AmethystAccessibilityService.focusedTarget]). What is read is dropped at once, kept
+         * nowhere, logged never. Null when there is no such connection, or the field cannot be
+         * told apart from a secret one; failed when the read throws.
+         */
+        fun probeInputMethod(service: AccessibilityService, target: InputTarget): InputProbe.Outcome {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return InputProbe.Outcome.NULL
+            val bound = boundInput(service, expectedPackage = target.packageName) ?: return InputProbe.Outcome.NULL
+            val connection = bound.connection ?: return InputProbe.Outcome.NULL
+            // Another field of the same app has the connection now: not the dictation's, so not read.
+            if (target.fieldId != null && bound.editor.fieldId != target.fieldId) return InputProbe.Outcome.NULL
+            if (TextFieldKind.of(bound.editor.inputType) == TextFieldKind.SECRET) return InputProbe.Outcome.NULL
+            // The node with the focus says what the editor may not: nothing is read without one,
+            // of the dictation's app, that is no password field.
+            val focused = runCatching { service.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull() ?: return InputProbe.Outcome.NULL
+            val dictationsField = focused.packageName?.toString() == target.packageName &&
+                TextFieldKind.of(focused.inputType, focused.isPassword) != TextFieldKind.SECRET
+            if (!dictationsField) return InputProbe.Outcome.NULL
+            return try {
+                // What a keyboard reads to place a suggestion: two characters at most.
+                val around = connection.getSurroundingText(1, 1, 0)
+                // A field that shows no text (a terminal, a game) has nothing to read, and says so.
+                if (around != null || TextFieldKind.of(bound.editor.inputType) == TextFieldKind.NONE) InputProbe.Outcome.OK else InputProbe.Outcome.NULL
+            } catch (e: RuntimeException) {
+                InputProbe.Outcome.FAILED
+            }
         }
 
         /**

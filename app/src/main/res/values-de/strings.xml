@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">sayEmber</string>
-    <string name="accessibility_label">sayEmber-Diktat</string>
+    <string name="app_name">sayEmber Rode</string>
+    <string name="accessibility_label">sayEmber Rode-Diktat</string>
     <string name="accessibility_summary">Eine Bubble, mit der du in jeder App diktierst</string>
     <!-- The current English text (values/strings.xml), without voice commands: they are out
          of the build. With them back, their part returns here too. -->

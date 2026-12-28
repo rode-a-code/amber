@@ -33,7 +33,7 @@ class OpusEncoder(private val context: Context) : AudioEncoder {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
         // Encoding blocks; on the main thread the WAV is the better answer.
         if (Looper.myLooper() == Looper.getMainLooper()) return null
-        if (audio.channels != 1 || audio.sampleRate !in SAMPLE_RATES || audio.samples.isEmpty()) return null
+        if (audio.channels != 1 || audio.sampleRate !in SAMPLE_RATES || audio.isEmpty()) return null
         return synchronized(lock) {
             try {
                 encodeOgg(audio)?.let(EncodedAudio::oggOpus)
@@ -56,7 +56,15 @@ class OpusEncoder(private val context: Context) : AudioEncoder {
         val dir = scratchDir().apply { mkdirs() }
         dir.listFiles()?.forEach { it.delete() }
         val file = File(dir, "upload.ogg")
-        val pcm = littleEndian(audio.samples)
+        // Fed a piece at a time: an hour's recording is never one array of bytes ([PcmAudio.piece]).
+        val pcmBytes = audio.frameCount * 2L
+        var window = ByteArray(0)
+        var windowFrom = 0L
+        fun refill(fromByte: Long) {
+            val fromFrame = (fromByte / 2).toInt()
+            window = littleEndian(audio.piece(fromFrame, minOf(audio.frameCount, fromFrame + PIECE_FRAMES)))
+            windowFrom = fromFrame * 2L
+        }
         val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_OPUS, audio.sampleRate, 1).apply {
             setInteger(MediaFormat.KEY_BIT_RATE, BIT_RATE)
         }
@@ -69,7 +77,7 @@ class OpusEncoder(private val context: Context) : AudioEncoder {
             muxer = output
             val info = MediaCodec.BufferInfo()
             val deadline = SystemClock.elapsedRealtime() + maxOf(TIMEOUT_MS, audio.durationMs / TIMEOUT_SHARE)
-            var fed = 0
+            var fed = 0L
             var inputDone = false
             var track = -1
             var outputDone = false
@@ -80,12 +88,15 @@ class OpusEncoder(private val context: Context) : AudioEncoder {
                     if (index >= 0) {
                         val buffer = codec.getInputBuffer(index) ?: return null
                         buffer.clear()
-                        // Whole samples only.
-                        val size = minOf(buffer.remaining() and 1.inv(), pcm.size - fed)
-                        buffer.put(pcm, fed, size)
+                        if (fed < windowFrom || fed >= windowFrom + window.size) refill(fed)
+                        // Whole samples only, and never past the piece in hand: the next
+                        // buffer takes the next piece.
+                        val size = minOf((buffer.remaining() and 1.inv()).toLong(), pcmBytes - fed, windowFrom + window.size - fed).toInt()
+                        if (size <= 0) return null
+                        buffer.put(window, (fed - windowFrom).toInt(), size)
                         val timeUs = fed / 2 * 1_000_000L / audio.sampleRate
-                        fed += size
-                        inputDone = fed >= pcm.size
+                        fed += size.toLong()
+                        inputDone = fed >= pcmBytes
                         codec.queueInputBuffer(index, 0, size, timeUs, if (inputDone) MediaCodec.BUFFER_FLAG_END_OF_STREAM else 0)
                     }
                 }
@@ -170,6 +181,9 @@ class OpusEncoder(private val context: Context) : AudioEncoder {
          * larger too, 9.4 MB for five minutes, and slower to send than to wait for Opus.
          */
         const val TIMEOUT_SHARE = 24L
+
+        /** Frames fed to the encoder from one piece: ten seconds, 320 KB as bytes. */
+        const val PIECE_FRAMES = 160_000
 
         const val SCRATCH_DIR = "opus-upload"
     }

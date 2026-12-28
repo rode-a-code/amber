@@ -23,6 +23,13 @@ sealed interface FallbackNotice {
     /** The server could not be reached; the phone recognized, the recording never left it. */
     data object NoConnection : FallbackNotice
 
+    /**
+     * The server refused the recording as too long ([Problem.RecordingTooLong]) and the phone
+     * recognized it: told as a takeover, like [NoConnection] - the recording is fine, and
+     * nothing is put right by trying this server again with it.
+     */
+    data object RecordingTooLong : FallbackNotice
+
     /** No answer after the upload; the phone recognized, but the server may have the recording. */
     data object NoAnswerOnPhone : FallbackNotice
 
@@ -39,6 +46,7 @@ sealed interface FallbackNotice {
             val refused = local.serverFailure?.takeIf { it.serverCannotServe }
             return when {
                 local.serverTooSlow -> ServerTooSlow
+                refused?.problem == Problem.RecordingTooLong -> RecordingTooLong
                 refused != null -> ServerRefused(refused.problem)
                 trust == TrustLevel.ON_DEVICE -> NoConnection
                 else -> NoAnswerOnPhone
@@ -51,6 +59,7 @@ sealed interface FallbackNotice {
          * engine runs on the phone.
          */
         fun afterFailure(cause: SttFailure, trust: TrustLevel, recognizedOnPhone: Boolean): FallbackNotice = when {
+            cause.problem == Problem.RecordingTooLong && recognizedOnPhone -> RecordingTooLong
             cause.serverCannotServe -> ServerRefused(cause.problem)
             cause.localModelFailed -> ModelOnPhoneFailed
             trust == TrustLevel.ON_DEVICE -> NoConnection
