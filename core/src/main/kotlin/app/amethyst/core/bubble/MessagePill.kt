@@ -53,6 +53,29 @@ object MessagePlacement {
         }
         return x to y.coerceAtLeast(top)
     }
+
+    /**
+     * The top-left corner of the bubble's caption, a [width] x [height] pill [gap] beside the
+     * [bubble]'s frame, on the side towards the middle of the [screen] and level with its
+     * middle, never under the status bar or the bottom bar. Where the screen has no room beside
+     * the bubble, above it (below, when above is off the screen). Without a bubble on screen
+     * ([place]) as any message.
+     */
+    fun beside(screen: Screen, width: Int, height: Int, gap: Int, bubble: Box?): Pair<Int, Int> {
+        if (bubble == null) return place(screen, width, height, gap, keyboardTop = null, bubble = null)
+        val leftEdge = screen.safe.left + gap
+        val rightEdge = screen.width - screen.safe.right - gap
+        val top = screen.safe.top + gap
+        val bottom = screen.height - screen.safe.bottom - gap
+        val xMost = (rightEdge - width).coerceAtLeast(leftEdge)
+        val yMost = (bottom - height).coerceAtLeast(top)
+        val rightHalf = bubble.left + bubble.width / 2 > screen.width / 2
+        val x = if (rightHalf) bubble.left - gap - width else bubble.right + gap
+        if (x in leftEdge..xMost) return x to (bubble.top + (bubble.height - height) / 2).coerceIn(top, yMost)
+        val centred = (bubble.left + bubble.width / 2 - width / 2).coerceIn(leftEdge, xMost)
+        val above = bubble.top - gap - height
+        return centred to if (above >= top) above else (bubble.bottom + gap).coerceAtMost(yMost)
+    }
 }
 
 /**

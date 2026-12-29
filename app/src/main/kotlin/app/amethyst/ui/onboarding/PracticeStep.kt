@@ -33,6 +33,7 @@ import app.amethyst.Texts
 import app.amethyst.core.bubble.BubbleSide
 import app.amethyst.core.engine.DownloadNotice
 import app.amethyst.core.engine.EngineKind
+import app.amethyst.core.engine.sherpa.ParakeetModels
 import app.amethyst.core.engine.ModelDownload
 import app.amethyst.core.engine.whisper.ModelSlots.SlotState
 import app.amethyst.core.engine.whisper.WhisperModels
@@ -256,7 +257,15 @@ private fun PracticeBlock.say(download: ModelDownload?): String = when (this) {
 private fun readiness(settings: AmethystSettings, setup: SetupState, content: OnboardingContent): PracticeReadiness {
     val engine = settings.activeEngine
     val modelReady = when (engine?.kind) {
-        EngineKind.LOCAL_SHERPA -> content.parakeet is ParakeetState.Ready
+        EngineKind.LOCAL_SHERPA -> {
+            val model = ParakeetModels.byId(engine.modelId)
+            val state = when {
+                model == null -> null
+                model.id == ParakeetModels.V3.id -> content.parakeet
+                else -> content.parakeetStates[model.id]
+            }
+            state is ParakeetState.Ready
+        }
         EngineKind.WHISPER_CPP -> content.whisper[engine.modelId ?: WhisperModels.default.id] is SlotState.Ready
         else -> true
     }

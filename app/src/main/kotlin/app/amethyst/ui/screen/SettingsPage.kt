@@ -23,6 +23,7 @@ fun SettingsPage.title(): Int = when (this) {
     SettingsPage.RELIABILITY -> R.string.settings_reliability
     SettingsPage.STATS -> R.string.settings_statistics
     SettingsPage.DIAGNOSTICS -> R.string.settings_diagnostics
+    SettingsPage.LOGS -> R.string.settings_logs
     SettingsPage.UPDATES -> R.string.settings_updates
     SettingsPage.LICENSES -> R.string.settings_licenses
     SettingsPage.PRIVACY_POLICY -> R.string.settings_privacy_policy

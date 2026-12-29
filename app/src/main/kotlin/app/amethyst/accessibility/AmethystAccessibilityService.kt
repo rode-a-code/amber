@@ -21,6 +21,7 @@ import app.amethyst.apps.Launcher
 import app.amethyst.AmethystApp
 import app.amethyst.Graph
 import app.amethyst.R
+import app.amethyst.Texts
 import app.amethyst.bubble.BubbleController
 import app.amethyst.DebugLog
 import app.amethyst.core.apps.AppInFront
@@ -157,6 +158,7 @@ class AmethystAccessibilityService : AccessibilityService() {
                 }
             },
             onHideIn = ::hideBubbleIn,
+            dark = { graph.settings.value.ui.theme.dark(systemDark()) },
         )
 
         defaultKeyboard.start()
@@ -190,7 +192,12 @@ class AmethystAccessibilityService : AccessibilityService() {
         graph.returnToAmber.serviceConnected(this)
 
         scope.launch {
-            graph.dictation.state.collect { state -> bubble?.render(state) }
+            graph.dictation.state.collect { state ->
+                bubble?.render(state)
+                // What is going on while the text is written, beside the bubble; gone with the stage.
+                val working = state as? DictationState.Transcribing
+                bubble?.setCaption(working?.let { Texts.stage(this@AmethystAccessibilityService, it.stage) }, working?.onPhone)
+            }
         }
         // Amber's own fields, from its screen: below Android 13 the only word of them.
         scope.launch {

@@ -24,6 +24,8 @@
     <string name="engine_android_language">Die Spracherkennung von Android nutzt eine Sprache. Ohne Auswahl die des Handys.</string>
     <string name="engine_server_languages">Die Sprachen, in denen du diktierst. Bei einer schreibt der Server in dieser Sprache und übersetzt alles andere. Bei mehreren oder keiner erkennt er die Sprache selbst.</string>
     <string name="engine_parakeet_languages">Parakeet erkennt die Sprache selbst, unter den 25 europäischen Sprachen, die es kennt. Hier gibt es nichts zu wählen.</string>
+    <string name="engine_parakeet_languages_unified">Parakeet Unified EN versteht nur Englisch. Hier gibt es nichts zu wählen.</string>
+    <string name="engine_parakeet_languages_psy2">TranscribePsy2 erkennt die Sprache selbst, unter den 8 europäischen Sprachen, die es kennt: Englisch, Deutsch, Niederländisch, Polnisch, Spanisch, Französisch, Italienisch und Portugiesisch. Hier gibt es nichts zu wählen.</string>
     <string name="languages_more">Mehr Sprachen</string>
     <string name="languages_fewer">Weniger Sprachen</string>
     <string name="languages_phone">Sprachen des Handys</string>
@@ -59,10 +61,12 @@
     <string name="model_english_only">Dieses Modell versteht nur Englisch.</string>
     <string name="progress_of">%1$d von %2$d&#160;MB</string>
     <string name="model_title">Modell</string>
-    <string name="parakeet_subtitle">%1$s · %2$d&#160;MB · läuft auf diesem Handy</string>
     <string name="parakeet_missing">Ein einmaliger Download, am besten im WLAN. Beim Diktieren belegt Parakeet etwa 700&#160;MB Arbeitsspeicher und gibt ihn nach drei Minuten ohne Diktat wieder frei.</string>
     <string name="parakeet_busy">Wird heruntergeladen … %1$d von %2$d&#160;MB</string>
-    <string name="parakeet_ready">Heruntergeladen und geprüft.</string>
+    <string name="parakeet_models_subtitle">Zum Diktieren wird immer eins der Modelle genutzt. Erst herunterladen, dann „Nutzen“.</string>
+    <string name="parakeet_note_v3">25 europäische Sprachen, selbst erkannt, mit Satzzeichen. Der beste Allrounder.</string>
+    <string name="parakeet_note_unified">Nur Englisch. Am genauesten für Englisch, die Satzzeichen sind etwas lückenhafter.</string>
+    <string name="parakeet_note_psy2">8 europäische Sprachen, selbst erkannt: Englisch, Deutsch, Niederländisch, Polnisch, Spanisch, Französisch, Italienisch und Portugiesisch. Kleiner und schneller, etwas weniger genau.</string>
     <string name="model_recommended">Empfohlen · %1$s</string>
     <string name="model_recommended_only">Empfohlen</string>
     <string name="whisper_none_picked">Keine gewählt: Whisper rät unter allen Sprachen.</string>

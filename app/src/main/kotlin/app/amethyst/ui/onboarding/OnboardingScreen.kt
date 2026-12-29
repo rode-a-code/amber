@@ -165,7 +165,10 @@ class OnboardingContent(
     val phone: PhoneFacts?,
     /** Whether a download now would go over mobile data (or there is no network at all). */
     val metered: Boolean,
+    /** The default (v3) Parakeet model's state, for the introduction's option. */
     val parakeet: ParakeetState,
+    /** Every Parakeet variant's state, for an active recognition on another variant. */
+    val parakeetStates: Map<String, ParakeetState> = emptyMap(),
     val whisper: Map<String, SlotState>,
     /** The download held for Wi-Fi, if any. */
     val waitingFor: EngineOption?,

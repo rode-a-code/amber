@@ -25,25 +25,27 @@ Fragen zu dieser Erklärung kannst du auch unter https://github.com/EinFabo/ambe
 - Statistik: für jedes Diktat die Uhrzeit, die App, in der du diktiert hast, die Zahl der Wörter
   und wie lange es gedauert hat, nicht was du gesagt hast. Du kannst sie unter Einstellungen →
   Privatsphäre → Statistik löschen.
-- Verlauf: deine letzten Diktate (ihr Text, die App und die Uhrzeit), 24 Stunden auf dem Handy
-  behalten, außer du änderst das (aus, 24 Stunden oder 7 Tage, unter Einstellungen → Privatsphäre → Verlauf)
-  oder schaltest den Sicherheitsmodus ein. Eine Installation von vor dem Verlauf beginnt mit ihm
-  aus und bekommt ihn einmal auf der ersten Seite von sayEmber angeboten. Text und App sind
-  verschlüsselt, die Uhrzeit nicht, damit Abgelaufenes auch bei gesperrtem Handy gelöscht werden
-  kann. Die Schlüssel (einer pro Tag) liegen im Schlüsselspeicher von Android und funktionieren
-  nur, solange das Handy entsperrt ist; dafür braucht es eine Displaysperre (PIN, Muster oder
-  Passwort): Ein gesperrtes Handy kann den Verlauf weder lesen noch etwas hinzufügen. Unter
-  Android 9 bis 11 wird das nur in Software geprüft, ein schwächerer Schutz. Der Schlüssel eines
-  Tages wird gelöscht, sobald der ganze Tag abgelaufen ist, und „Alle löschen“ löscht die Einträge
-  und jeden Schlüssel: Der Speicherchip kann die gelöschten Bytes eine Weile behalten, aber ohne
-  den Schlüssel sind sie nicht lesbar. Kopieren markiert den Text als vertraulich, aber manche
-  Tastaturen (Gboard, Samsung) führen einen eigenen Verlauf der Zwischenablage, in dem kopierter
-  Text bleiben kann. Mit dem Verlauf bleibt auch die Aufnahme eines Diktats auf dem Handy, während
-  sie entsteht, verschlüsselt mit denselben Schlüsseln, damit sie nicht verloren geht, wenn
-  sayEmber beendet wird, bevor der Text da ist: Sie wird gelöscht, sobald der Text da ist. Eine
-  Aufnahme, die für „Nochmal versuchen“ behalten wird, bleibt nur so lange, wie das angeboten wird
-  (zehn Minuten); alles andere wird nach spätestens 24 Stunden
-  gelöscht, oder zusammen mit dem Verlauf.
+- Verlauf: deine letzten Diktate (ihr Text, die App, die Uhrzeit und ihre Aufnahmen), 24 Stunden
+  auf dem Handy behalten, außer du änderst das (aus, 24 Stunden oder 7 Tage) und höchstens
+  5 Diktate standardmäßig (5, 10, 25 oder 50, unter Einstellungen → Privatsphäre → Verlauf), oder
+  schaltest den Sicherheitsmodus ein. Eine Installation von vor dem Verlauf beginnt mit ihm aus
+  und bekommt ihn einmal auf der ersten Seite von sayEmber angeboten. Text, App und Aufnahmen
+  sind verschlüsselt, die Uhrzeit nicht, damit Abgelaufenes auch bei gesperrtem Handy gelöscht
+  werden kann. Die Schlüssel (einer pro Tag) liegen im Schlüsselspeicher von Android und
+  funktionieren nur, solange das Handy entsperrt ist; dafür braucht es eine Displaysperre (PIN,
+  Muster oder Passwort): Ein gesperrtes Handy kann den Verlauf weder lesen noch etwas
+  hinzufügen. Unter Android 9 bis 11 wird das nur in Software geprüft, ein schwächerer Schutz.
+  Der Schlüssel eines Tages wird gelöscht, sobald der ganze Tag abgelaufen ist, und „Alle
+  löschen“ löscht die Einträge, ihre Aufnahmen und jeden Schlüssel: Der Speicherchip kann die
+  gelöschten Bytes eine Weile behalten, aber ohne den Schlüssel sind sie nicht lesbar. Kopieren
+  markiert den Text als vertraulich, aber manche Tastaturen (Gboard, Samsung) führen einen
+  eigenen Verlauf der Zwischenablage, in dem kopierter Text bleiben kann. Mit dem Verlauf wird
+  die Aufnahme eines Diktats ab dem Aufnehmen verschlüsselt mit denselben Schlüsseln auf dem
+  Handy behalten, bis ihr Eintrag geht, damit du sie wieder abspielen und nochmal umwandeln
+  kannst; ein fehlgeschlagenes Diktat behält seine Fehlermeldung und lässt sich nochmal
+  umwandeln. Schaltest du den Verlauf aus, den Sicherheitsmodus ein oder „Alle löschen“, gehen
+  die Aufnahmen mit; solange das Handy gesperrt ist, bleibt, was der Verlauf noch nicht
+  verschlüsseln konnte, nur im Speicher und wird nach dem Entsperren geschrieben.
 - Diagnose: die letzten Diktate mit ihren Zeiten und, nur auf dem Handy, ihrem Text. Ein Bericht,
   den du zum Teilen kopierst, enthält die Form jedes Diktats (Zeichen, Wörter, Sprache), nicht
   seine Wörter, und keinen App-Namen: jede App heißt darin „app 1“, „app 2“ und so weiter, im
@@ -51,6 +53,12 @@ Fragen zu dieser Erklärung kannst du auch unter https://github.com/EinFabo/ambe
   die sayEmber unerwartet beendet wurde, bleiben dort auch nach einem Neustart: nur die Art des
   Fehlers und wo im Code von sayEmber er auftrat, nie, was gesagt wurde, und kein Name einer
   anderen App.
+- Protokoll (nur solange „Protokolle an einen Server senden“ an ist): Ereignisse über sayEmber
+  selbst: App-Version, Kennungen von Spracherkennung und Modell, Schritte mit Dauer, HTTP-Status,
+  Fehlerarten, Entscheidungen beim Einspringen und, wenn Android es meldet, wie der letzte
+  Prozess endete. Nie, was diktiert wurde, eine Aufnahme, Eigene Wörter, der Text eines Felds,
+  die Adresse oder der Schlüssel. Bleibt in einer Datei von höchstens 1 MB auf dem Handy, bis es
+  gesendet werden kann; ausschalten löscht es.
 - Sprachmodelle, die du herunterlädst.
 
 Mit dem Sicherheitsmodus (Einstellungen → Privatsphäre → Sicherheitsmodus) behält sayEmber keines der Wörter
@@ -106,7 +114,8 @@ Sonst tippt oder wischt sie nie für dich und handelt nicht in deinem Namen.
 
 ## Was das Handy verlässt, und an wen
 
-Nur was die Spracherkennung und die Bereinigung, die du gewählt hast, brauchen:
+Nur was die Spracherkennung und die Bereinigung, die du gewählt hast, brauchen, und das Protokoll,
+wenn du es einschaltest:
 
 - Spracherkennung auf dem Handy (Parakeet, Whisper): Es wird nichts gesendet.
 - Spracherkennung von Android: Deine Aufnahme geht an den Sprachdienst deines Handys (auf den meisten Handys der von Google). sayEmber bittet ihn, auf dem Handy zu erkennen, aber auf einem Handy ohne Erkennung auf dem Gerät kann dieser Dienst sie an seinen Hersteller senden.
@@ -114,6 +123,7 @@ Nur was die Spracherkennung und die Bereinigung, die du gewählt hast, brauchen:
 - Groq, OpenAI: Deine Aufnahme geht an dieses Unternehmen.
 - Dein eigener Server (zum Beispiel sayEmber PC): Deine Aufnahme geht an den Server unter der Adresse, die du eingegeben hast.
 - Eine Bereinigung (Tinfoil, Claude, Groq, OpenAI, dein eigener Server): Der erkannte Text des Diktats und die Anweisung von sayEmber, ihn zu bereinigen, gehen an diesen Dienst; nicht die Aufnahme und nicht der Text, der schon im Feld steht.
+- Protokolle an einen Server senden, wenn eingeschaltet: Ereignisse über sayEmber selbst gehen an den Server unter der Adresse, die du eingegeben hast: App-Version, Kennungen von Spracherkennung und Modell, Schritte mit Dauer, HTTP-Status, Fehlerarten, Entscheidungen beim Einspringen und der letzte Beendigungsgrund; nie, was gesagt wurde, deine Eigenen Wörter, Text aus einem Feld, ein Schlüssel oder die Adresse.
 
 Diese Dienste bekommen deine Daten nach ihren eigenen Bedingungen und Datenschutzerklärungen, und
 sie sehen die Netzwerkadresse deines Handys wie bei jeder Verbindung. sayEmber sendet ihnen nichts,
@@ -127,8 +137,8 @@ dass sie deine Stimme an ihren Hersteller senden kann.
 
 ## Andere Verbindungen
 
-- Sprachmodelle werden, wenn du eines auswählst, von huggingface.co und keyboard.futo.org
-  heruntergeladen.
+- Sprachmodelle werden, wenn du eines auswählst, von huggingface.co, keyboard.futo.org und
+  github.com heruntergeladen.
 - Suche nach Updates: Eine Kopie von sayEmber, die aus einer Datei von GitHub installiert wurde,
   fragt einmal am Tag bei api.github.com, ob eine neuere Version da ist. Die Anfrage enthält nichts
   über dich oder dein Handy außer dem, was jede Anfrage im Web enthält. Eine Kopie aus einem

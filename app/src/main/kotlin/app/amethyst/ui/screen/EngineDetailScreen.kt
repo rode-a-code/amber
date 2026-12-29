@@ -70,6 +70,7 @@ import app.amethyst.core.engine.ServerProviders
 import app.amethyst.core.engine.ServerProvider
 import app.amethyst.core.engine.Servers
 import app.amethyst.core.engine.sherpa.ParakeetModel
+import app.amethyst.core.engine.sherpa.ParakeetModels
 import app.amethyst.core.engine.whisper.ModelSlots.SlotState
 import app.amethyst.core.engine.whisper.WhisperModelSpec
 import app.amethyst.core.engine.whisper.WhisperModels
@@ -132,10 +133,10 @@ fun EngineDetailScreen(
     enclaveLog: List<String>,
     /** Verifies the enclave behind a base URL afresh, bypassing the cache. */
     onVerifyEnclave: suspend (String) -> AttestationResult,
-    parakeetState: ParakeetState,
-    onDownloadParakeet: () -> Unit,
-    onCancelParakeet: () -> Unit,
-    onDeleteParakeet: () -> Unit,
+    parakeetStates: Map<String, ParakeetState>,
+    onDownloadParakeet: (ParakeetModel) -> Unit,
+    onCancelParakeet: (ParakeetModel) -> Unit,
+    onDeleteParakeet: (ParakeetModel) -> Unit,
     modifier: Modifier = Modifier,
     /** A server there for the cleanup only ([Servers.cleanupOnly]): no recognition from it until it has a speech model. */
     cleanupOnly: Boolean = false,
@@ -223,7 +224,8 @@ fun EngineDetailScreen(
             if (EngineTrust.unencrypted(edited())) {
                 Hint(stringResource(R.string.engine_unencrypted), AmberPalette.Error)
             }
-            if (preset?.note?.isNotBlank() == true) Hint(catalog(preset.note))
+            // Parakeet's variants each have a note of their own in the model list below.
+            if (preset?.note?.isNotBlank() == true && config.kind != EngineKind.LOCAL_SHERPA) Hint(catalog(preset.note))
 
             // Without a speech model on purpose: said plainly, not as an error.
             val shown = if (cleanupOnly) problems.filterNot { it == ConfigIssue.ModelNameMissing || it is ConfigIssue.NoSpeechRecognition } else problems
@@ -456,10 +458,30 @@ fun EngineDetailScreen(
             }
 
             EngineKind.LOCAL_SHERPA -> {
-                ParakeetCard(parakeetState, inUse = active, onDownloadParakeet, onCancelParakeet, onDeleteParakeet)
-                // No chips: Parakeet is given no language.
+                ParakeetModelsCard(
+                    states = parakeetStates,
+                    active = active,
+                    selectedId = modelId.ifBlank { ParakeetModels.default.id },
+                    onSelect = { id ->
+                        modelId = id
+                        onSave(edited())
+                    },
+                    onDownload = onDownloadParakeet,
+                    onCancel = onCancelParakeet,
+                    onDelete = onDeleteParakeet,
+                )
+                // No chips: Parakeet is given no language, and each variant claims its own.
+                val model = ParakeetModels.byId(modelId.ifBlank { null })
                 SectionCard(title = stringResource(R.string.engine_languages)) {
-                    Hint(stringResource(R.string.engine_parakeet_languages))
+                    Hint(
+                        stringResource(
+                            when (model?.id) {
+                                ParakeetModels.UNIFIED_EN.id -> R.string.engine_parakeet_languages_unified
+                                ParakeetModels.TRANSCRIBE_PSY2.id -> R.string.engine_parakeet_languages_psy2
+                                else -> R.string.engine_parakeet_languages
+                            },
+                        ),
+                    )
                 }
             }
 
@@ -742,54 +764,158 @@ private fun progressText(busy: SlotState.Busy): String {
     else stringResource(R.string.megabytes, mb)
 }
 
-/** Parakeet's one model: download with progress, then checked and ready, or delete. */
+/**
+ * The Parakeet-family models, each with its own download and state; the selected one is what
+ * dictation and the fallback use ([EngineConfig.modelId]).
+ */
 @Composable
-private fun ParakeetCard(
+private fun ParakeetModelsCard(
+    states: Map<String, ParakeetState>,
+    /** Parakeet is the recognition in use: deleting its chosen model stops the dictations. */
+    active: Boolean,
+    selectedId: String,
+    onSelect: (String) -> Unit,
+    onDownload: (ParakeetModel) -> Unit,
+    onCancel: (ParakeetModel) -> Unit,
+    onDelete: (ParakeetModel) -> Unit,
+) {
+    val ramMb = rememberTotalRamMb()
+    // The model asked to be deleted, until the question is answered; and one too big for the memory.
+    var deleting by remember { mutableStateOf<ParakeetModel?>(null) }
+    var asking by remember { mutableStateOf<ParakeetModel?>(null) }
+    deleting?.let { model ->
+        DeleteModelDialog(
+            name = model.displayName,
+            inUse = active && model.id == selectedId,
+            onDelete = {
+                deleting = null
+                onDelete(model)
+            },
+            onDismiss = { deleting = null },
+        )
+    }
+    asking?.let { model ->
+        TooBigDialog(name = model.displayName, onUse = { asking = null; onSelect(model.id) }, onDismiss = { asking = null })
+    }
+    SectionCard(
+        title = stringResource(R.string.models_title),
+        subtitle = stringResource(R.string.parakeet_models_subtitle),
+    ) {
+        ParakeetModels.all.forEach { model ->
+            val title = model.displayName
+            val tooBig = EngineAdvice.tooBigForMemory(EngineKind.LOCAL_SHERPA, model.id, ramMb)
+            ParakeetModelRow(
+                title = title,
+                sizeLabel = stringResource(R.string.megabytes, (model.totalBytes / 1_000_000).toInt()),
+                note = stringResource(
+                    when (model.id) {
+                        ParakeetModels.UNIFIED_EN.id -> R.string.parakeet_note_unified
+                        ParakeetModels.TRANSCRIBE_PSY2.id -> R.string.parakeet_note_psy2
+                        else -> R.string.parakeet_note_v3
+                    },
+                ),
+                state = states[model.id] ?: ParakeetState.Missing,
+                selected = model.id == selectedId,
+                tooBig = tooBig,
+                onSelect = { if (tooBig) asking = model else onSelect(model.id) },
+                onDownload = { onDownload(model) },
+                onCancel = { onCancel(model) },
+                onDelete = { deleting = model },
+            )
+        }
+        Hint(stringResource(R.string.parakeet_missing))
+    }
+}
+
+@Composable
+private fun ParakeetModelRow(
+    title: String,
+    sizeLabel: String,
+    note: String,
     state: ParakeetState,
-    /** Parakeet is the recognition in use: without its model there is no dictation. */
-    inUse: Boolean,
+    selected: Boolean,
+    tooBig: Boolean,
+    onSelect: () -> Unit,
     onDownload: () -> Unit,
     onCancel: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    var deleting by remember { mutableStateOf(false) }
-    if (deleting) {
-        DeleteModelDialog(
-            name = ParakeetModel.DISPLAY_NAME,
-            inUse = inUse,
-            onDelete = {
-                deleting = false
-                onDelete()
-            },
-            onDismiss = { deleting = false },
-        )
-    }
-    SectionCard(
-        title = stringResource(R.string.model_title),
-        subtitle = stringResource(R.string.parakeet_subtitle, ParakeetModel.DISPLAY_NAME, (ParakeetModel.TOTAL_BYTES / 1_000_000).toInt()),
+    val ready = state is ParakeetState.Ready
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(AmberShapes.Inner)
+            .background(AmberPalette.Surface)
+            // Only the model in use is framed; everything else is flat.
+            .border(
+                1.dp,
+                if (selected && ready) AmberPalette.Primary else Color.Transparent,
+                AmberShapes.Inner,
+            )
+            .animateContentSize()
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        when (state) {
-            ParakeetState.Missing -> {
-                Hint(stringResource(R.string.parakeet_missing))
-                PrimaryButton(stringResource(R.string.download), onDownload)
-            }
-            is ParakeetState.Busy -> {
-                Hint(stringResource(R.string.parakeet_busy, (state.received / 1_000_000).toInt(), (state.total / 1_000_000).toInt()), AmberPalette.Text)
-                ProgressLine(state.received.toFloat() / state.total)
-                GhostButton(stringResource(R.string.cancel), onCancel)
-            }
-            is ParakeetState.Ready -> {
-                Hint(stringResource(R.string.parakeet_ready), AmberPalette.TrustOnDevice)
-                GhostButton(stringResource(R.string.delete), { deleting = true }, color = AmberPalette.Error)
-            }
-            is ParakeetState.Failed -> if (state.problem == FileProblem.Damaged) {
-                // Not loaded again until the broken files are downloaded anew; or it goes, for the room.
-                Hint(words(state.problem), AmberPalette.Error)
-                PrimaryButton(stringResource(R.string.download_again), onDownload)
-                GhostButton(stringResource(R.string.delete), { deleting = true }, color = AmberPalette.Error)
-            } else {
-                Hint(words(state.problem), AmberPalette.Error)
-                GhostButton(stringResource(R.string.try_again), onDownload)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                title,
+                style = MaterialTheme.typography.bodyLarge,
+                color = AmberPalette.Text,
+                modifier = Modifier.weight(1f),
+            )
+            Hint(sizeLabel)
+        }
+        Hint(note)
+        if (tooBig) Hint(stringResource(R.string.model_too_big), AmberPalette.Error)
+
+        AnimatedContent(
+            targetState = state,
+            contentKey = { it::class },
+            transitionSpec = { fadeIn() togetherWith fadeOut() },
+            label = "parakeetModelState",
+        ) { current ->
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                when (current) {
+                    ParakeetState.Missing -> GhostButton(stringResource(R.string.download), onDownload)
+
+                    is ParakeetState.Busy -> {
+                        Hint(stringResource(R.string.parakeet_busy, (current.received / 1_000_000).toInt(), (current.total / 1_000_000).toInt()), AmberPalette.Text)
+                        if (current.total > 0) ProgressLine(current.received.toFloat() / current.total)
+                        GhostButton(stringResource(R.string.cancel), onCancel)
+                    }
+
+                    is ParakeetState.Ready -> Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        if (selected) {
+                            Hint(stringResource(R.string.model_in_use), AmberPalette.Primary)
+                        } else {
+                            PrimaryButton(stringResource(R.string.use), onSelect)
+                        }
+                        Spacer(Modifier.weight(1f))
+                        GhostButton(stringResource(R.string.delete), onDelete, color = AmberPalette.Error)
+                    }
+
+                    is ParakeetState.Failed -> if (current.problem == FileProblem.Damaged) {
+                        // Not loaded again until the broken files are downloaded anew; or it goes, for the room.
+                        Hint(words(current.problem), AmberPalette.Error)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            PrimaryButton(stringResource(R.string.download_again), onDownload, modifier = Modifier.weight(1f, fill = false))
+                            Spacer(Modifier.weight(1f))
+                            GhostButton(stringResource(R.string.delete), onDelete, color = AmberPalette.Error)
+                        }
+                    } else {
+                        Hint(words(current.problem), AmberPalette.Error)
+                        GhostButton(stringResource(R.string.try_again), onDownload)
+                    }
+                }
             }
         }
     }

@@ -7,10 +7,11 @@ import app.amethyst.core.engine.EnginePresets
 import app.amethyst.core.engine.whisper.WhisperModels
 import app.amethyst.core.engine.PhoneFacts
 import app.amethyst.core.engine.WelcomePrivacy
-import app.amethyst.core.engine.sherpa.ParakeetModel
+import app.amethyst.core.engine.sherpa.ParakeetModels
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class EngineAdviceTest {
@@ -41,7 +42,7 @@ class EngineAdviceTest {
 
     @Test
     fun `parakeet needs its download plus the margin`() {
-        val parakeetMb = ParakeetModel.TOTAL_BYTES / 1_000_000
+        val parakeetMb = ParakeetModels.V3.totalBytes / 1_000_000
         assertEquals(EngineOption.FUTO_244, EngineAdvice.recommend(phone(8_000, parakeetMb + 299)).recommended)
         assertEquals(EngineOption.PARAKEET, EngineAdvice.recommend(phone(8_000, parakeetMb + 300)).recommended)
     }
@@ -135,6 +136,25 @@ class EngineAdviceTest {
         // 2 GB: the 244 model does not fit either.
         assertTrue(EngineAdvice.tooBigForMemory(EngineKind.WHISPER_CPP, WhisperModels.FUTO_MULTILINGUAL_244.id, 1_800))
         assertFalse(EngineAdvice.tooBigForMemory(EngineKind.LOCAL_SHERPA, null, sixGb))
+    }
+
+    @Test
+    fun `each Parakeet variant is weighed by its own memory`() {
+        val threeGb = 2_800L
+        val fourGb = 3_700L
+        val sixGb = 5_500L
+        // v3 and Unified EN are 0.6B models: six gigabytes.
+        assertTrue(EngineAdvice.tooBigForMemory(EngineKind.LOCAL_SHERPA, ParakeetModels.V3.id, threeGb))
+        assertTrue(EngineAdvice.tooBigForMemory(EngineKind.LOCAL_SHERPA, ParakeetModels.UNIFIED_EN.id, threeGb))
+        assertFalse(EngineAdvice.tooBigForMemory(EngineKind.LOCAL_SHERPA, ParakeetModels.UNIFIED_EN.id, sixGb))
+        // TranscribePsy2 250M is smaller: four gigabytes are enough.
+        assertTrue(EngineAdvice.tooBigForMemory(EngineKind.LOCAL_SHERPA, ParakeetModels.TRANSCRIBE_PSY2.id, threeGb))
+        assertFalse(EngineAdvice.tooBigForMemory(EngineKind.LOCAL_SHERPA, ParakeetModels.TRANSCRIBE_PSY2.id, fourGb))
+        // Only the default (v3) has an option in the introduction; null is v3.
+        assertEquals(EngineOption.PARAKEET, EngineAdvice.optionOf(EngineKind.LOCAL_SHERPA, null))
+        assertEquals(EngineOption.PARAKEET, EngineAdvice.optionOf(EngineKind.LOCAL_SHERPA, ParakeetModels.V3.id))
+        assertNull(EngineAdvice.optionOf(EngineKind.LOCAL_SHERPA, ParakeetModels.UNIFIED_EN.id))
+        assertNull(EngineAdvice.optionOf(EngineKind.LOCAL_SHERPA, ParakeetModels.TRANSCRIBE_PSY2.id))
     }
 
     @Test

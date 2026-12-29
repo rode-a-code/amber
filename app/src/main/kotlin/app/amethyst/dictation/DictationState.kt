@@ -1,6 +1,7 @@
 package app.amethyst.dictation
 
 import app.amethyst.core.engine.SttFailure
+import app.amethyst.core.engine.TranscribeStage
 import app.amethyst.core.engine.WaitProgress
 import app.amethyst.core.insert.InsertionStrategy
 import app.amethyst.core.text.Transcript
@@ -29,9 +30,15 @@ sealed interface DictationState {
 
     /**
      * Turning the recording into text, and cleaning it. [progress] is how far that has come,
-     * for the progress ring; null when there is nothing to go by.
+     * for the progress ring; null when there is nothing to go by. [stage] is what is going on
+     * just now, for the bubble's caption and Home's line; [onPhone] says where - a model on the
+     * phone, or a server - for the bubble's look, null while that is not known or changing.
      */
-    data class Transcribing(val progress: WaitProgress? = null) : DictationState
+    data class Transcribing(
+        val progress: WaitProgress? = null,
+        val stage: TranscribeStage = TranscribeStage.CONNECTING,
+        val onPhone: Boolean? = null,
+    ) : DictationState
 
     data class Done(
         val transcript: Transcript,

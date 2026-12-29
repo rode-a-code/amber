@@ -1,6 +1,7 @@
 package app.amethyst.core.engine
 
 import app.amethyst.core.engine.sherpa.ParakeetModel
+import app.amethyst.core.engine.sherpa.ParakeetModels
 import app.amethyst.core.engine.whisper.WhisperModels
 import app.amethyst.core.settings.EngineConfig
 
@@ -18,7 +19,7 @@ data class PhoneFacts(
 
 /** The engines the introduction offers, each with what it downloads. */
 enum class EngineOption(val presetId: String, val whisperModelId: String?, val downloadBytes: Long) {
-    PARAKEET(EnginePresets.LOCAL_PARAKEET.id, null, ParakeetModel.TOTAL_BYTES),
+    PARAKEET(EnginePresets.LOCAL_PARAKEET.id, null, ParakeetModels.V3.totalBytes),
     ACFT_LARGE(EnginePresets.LOCAL_WHISPER.id, WhisperModels.ACFT_LARGE_V3_TURBO_Q8.id, WhisperModels.ACFT_LARGE_V3_TURBO_Q8.sizeBytes),
     FUTO_244(EnginePresets.LOCAL_WHISPER.id, WhisperModels.FUTO_MULTILINGUAL_244.id, WhisperModels.FUTO_MULTILINGUAL_244.sizeBytes),
     FUTO_74(EnginePresets.LOCAL_WHISPER.id, WhisperModels.FUTO_MULTILINGUAL_74.id, WhisperModels.FUTO_MULTILINGUAL_74.sizeBytes),
@@ -126,12 +127,15 @@ object EngineAdvice {
 
     /**
      * The option [config] runs, for weighing it against the phone: Parakeet, or a Whisper model
-     * from the catalog. Null for a Whisper file the user picked, and for any engine elsewhere.
+     * from the catalog. Null for a Whisper file the user picked, for another Parakeet variant
+     * (the introduction offers v3 only; [tooBigForMemory] weighs those by their own memory), and
+     * for any engine elsewhere.
      */
     fun optionOf(config: EngineConfig): EngineOption? = optionOf(config.kind, config.modelId)
 
     fun optionOf(kind: EngineKind, modelId: String?): EngineOption? = when (kind) {
-        EngineKind.LOCAL_SHERPA -> EngineOption.PARAKEET
+        // null is the default (v3); any other variant is no option of the introduction.
+        EngineKind.LOCAL_SHERPA -> if (ParakeetModels.byId(modelId)?.id == ParakeetModels.V3.id) EngineOption.PARAKEET else null
         EngineKind.WHISPER_CPP -> {
             val model = modelId?.takeIf { it.isNotBlank() } ?: WhisperModels.default.id
             EngineOption.entries.firstOrNull { it.whisperModelId == model }
@@ -141,11 +145,16 @@ object EngineAdvice {
 
     /**
      * Whether Settings marks a [kind]/[modelId] "Too big for this phone's memory" on a phone that
-     * reports [totalRamMb]: a catalog model that [fitsInMemory] says no to. Never for a file the
+     * reports [totalRamMb]: a catalog model that [fitsInMemory] says no to, or a Parakeet variant
+     * needing more than the phone has ([ParakeetModel.minRamGb]). Never for a Whisper file the
      * user picked (size unknown), another engine, or memory not known (0).
      */
     fun tooBigForMemory(kind: EngineKind, modelId: String?, totalRamMb: Long): Boolean {
         if (totalRamMb <= 0) return false
+        if (kind == EngineKind.LOCAL_SHERPA) {
+            val model = ParakeetModels.byId(modelId) ?: return false
+            return nominalRamGb(totalRamMb) < model.minRamGb
+        }
         val option = optionOf(kind, modelId) ?: return false
         return !fitsInMemory(option, totalRamMb)
     }

@@ -103,6 +103,7 @@ import app.amethyst.core.engine.PhoneFacts
 import app.amethyst.core.engine.KeyBinding
 import app.amethyst.core.engine.ServerModels
 import app.amethyst.core.engine.Servers
+import app.amethyst.core.engine.sherpa.ParakeetModels
 import app.amethyst.core.onboarding.FirstRun
 import app.amethyst.core.onboarding.MicrophoneAsk
 import app.amethyst.core.onboarding.MicrophoneWay
@@ -117,11 +118,14 @@ import app.amethyst.core.settings.AppProfile
 import app.amethyst.core.history.HistoryEntry
 import app.amethyst.core.history.HistoryKeep
 import app.amethyst.core.history.HistoryOffer
+import app.amethyst.core.engine.EngineKind
+import app.amethyst.core.engine.EngineRouting
 import app.amethyst.core.privacy.SecurityMode
 import app.amethyst.data.OwnClipboard
 import app.amethyst.core.settings.AppProfiles
 import app.amethyst.core.settings.EngineConfig
 import app.amethyst.core.settings.LanguageList
+import app.amethyst.core.settings.LogUploadSettings
 import app.amethyst.core.settings.ThemeMode
 import app.amethyst.core.ui.Navigation
 import app.amethyst.core.ui.Screen
@@ -145,10 +149,12 @@ import app.amethyst.ui.screen.DiagnosticsScreen
 import app.amethyst.ui.screen.EngineDetailScreen
 import app.amethyst.ui.screen.HomeScreen
 import app.amethyst.ui.screen.LicensesScreen
+import app.amethyst.ui.screen.LogUploadScreen
 import app.amethyst.ui.screen.PrivacyPolicyScreen
 import app.amethyst.ui.screen.QuickMenuScreen
 import app.amethyst.ui.screen.RecognitionScreen
 import app.amethyst.ui.screen.FallbackScreen
+import app.amethyst.ui.screen.HistoryRecognizer
 import app.amethyst.ui.screen.HistoryScreen
 import app.amethyst.ui.screen.OwnWordsScreen
 import app.amethyst.ui.screen.RecordingScreen
@@ -345,6 +351,8 @@ class MainActivity : ComponentActivity() {
         refreshSetup()
         // Amber's screen is open: the GitHub build asks for a new release, once a day at most.
         AmethystApp.graph(this).updates.checkIfDue()
+        // Back in front, the phone is surely unlocked: write what the history held meanwhile.
+        AmethystApp.graph(this).flushHistory()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -633,11 +641,13 @@ private fun AmethystScreens(
     val pendingOption = FirstRun.wanted(settings)
     val watchModels = screen == Screen.Onboarding || screen is Screen.EngineDetail || pendingOption != null ||
         settings.activeEngine?.let(ModelDownloads::downloadsModel) == true
-    val parakeetState = if (watchModels) graph.parakeetModels.state.collectAsStateWithLifecycle().value else ParakeetState.Missing
+    val parakeetStates = if (watchModels) graph.parakeetModels.states.collectAsStateWithLifecycle().value else emptyMap()
+    // The introduction's Parakeet stays v3, its option and practice step go by that model's state.
+    val parakeetState = parakeetStates[ParakeetModels.V3.id] ?: ParakeetState.Missing
     val whisperStates = if (watchModels) graph.whisperModels.states.collectAsStateWithLifecycle().value else emptyMap()
     val waitingFor = if (watchModels) graph.modelDownloads.waiting.collectAsStateWithLifecycle().value else null
     val download = if (watchModels) {
-        remember(settings.activeEngine, parakeetState, whisperStates, waitingFor) {
+        remember(settings.activeEngine, parakeetStates, whisperStates, waitingFor) {
             settings.activeEngine?.let(graph.modelDownloads::forEngine)
         }
     } else {
@@ -645,7 +655,7 @@ private fun AmethystScreens(
     }
     val pendingStage = FirstRun.stage(settings)
     val pending = pendingOption?.takeIf { pendingStage != null }?.let { option ->
-        val (pendingDownload, failed) = remember(option, parakeetState, whisperStates, waitingFor) {
+        val (pendingDownload, failed) = remember(option, parakeetStates, whisperStates, waitingFor) {
             graph.modelDownloads.forOption(option) to graph.modelDownloads.failed(option)
         }
         PendingModel(option, pendingDownload, failed, pendingStage!!, takesOver = FirstRun.pending(settings)) { mobileData -> graph.firstRun.download(mobileData) }
@@ -685,13 +695,29 @@ private fun AmethystScreens(
     // How many dictations the history keeps, for Home's row: counted without opening any, again
     // with every change and every minute, as the oldest run out of time.
     val historyKeep = SecurityMode.historyKeep(settings)
+    val historyLimit = settings.privacy.historyLimit
     val historyChanges by graph.historyChanges.collectAsStateWithLifecycle()
-    val historyCount by produceState<Int?>(null, historyKeep, historyChanges, lifecycle) {
+    val historyCount by produceState<Int?>(null, historyKeep, historyLimit, historyChanges, lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
-                value = if (historyKeep == HistoryKeep.OFF) null else withContext(Dispatchers.IO) { graph.history.count(historyKeep) }
+                value = if (historyKeep == HistoryKeep.OFF) null else withContext(Dispatchers.IO) { graph.history.count(historyKeep, historyLimit) }
                 delay(HISTORY_RECOUNT_MS)
             }
+        }
+    }
+
+    // The speech recognitions set up and ready now, offered by "Transcribe again" in the history.
+    val historyRecognizers = remember(settings, secretsReady) {
+        if (!secretsReady) {
+            emptyList()
+        } else {
+            Servers.recognizers(settings)
+                .filter {
+                    // A recognizer that records the microphone itself takes no kept recording.
+                    it.kind in setOf(EngineKind.LOCAL_SHERPA, EngineKind.WHISPER_CPP, EngineKind.OPENAI_COMPATIBLE) &&
+                        EngineRouting.notUsable(it, { alias -> graph.secretStore.has(alias) }, graph::modelReady) == null
+                }
+                .map { HistoryRecognizer(it.id, Texts.recognitionRowName(context, it)) }
         }
     }
 
@@ -901,6 +927,7 @@ private fun AmethystScreens(
                                             phone = phone,
                                             metered = graph.modelDownloads.metered(),
                                             parakeet = parakeetState,
+                                            parakeetStates = parakeetStates,
                                             whisper = whisperStates,
                                             waitingFor = waitingFor,
                                             onChooseEngine = { option, mobileData ->
@@ -1052,17 +1079,19 @@ private fun AmethystScreens(
                                             // Opened: what is past its time goes, the rest is opened - only
                                             // here, while the phone is unlocked. Counted too: what cannot be
                                             // opened can still be deleted.
-                                            val opened by produceState(emptyList<HistoryEntry>() to 0, historyKeep, historyChanges) {
-                                                value = withContext(Dispatchers.IO) { graph.history.entries(historyKeep).let { it to graph.history.count(historyKeep) } }
+                                            val opened by produceState(emptyList<HistoryEntry>() to 0, historyKeep, historyLimit, historyChanges) {
+                                                value = withContext(Dispatchers.IO) {
+                                                    graph.history.entries(historyKeep, historyLimit).let { it to graph.history.count(historyKeep, historyLimit) }
+                                                }
                                             }
                                             val (entries, keptCount) = opened
-                                            val keptChanges by graph.memory.kept.changes.collectAsStateWithLifecycle()
-                                            val canTryAgain = remember(keptChanges) { graph.memory.kept.hasRecording }
+                                            val playingId by graph.historyPlayer.playing.collectAsStateWithLifecycle()
                                             HistoryScreen(
                                                 settings = settings,
                                                 entries = entries,
                                                 appName = apps::label,
                                                 onKeepChange = { keep -> updateSettings { it.copy(privacy = it.privacy.copy(history = keep)) } },
+                                                onLimitChange = { limit -> updateSettings { it.copy(privacy = it.privacy.copy(historyLimit = limit)) } },
                                                 onCopy = { text ->
                                                     // From Android 13 the system confirms a copy itself.
                                                     if (OwnClipboard.copy(context, text) && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
@@ -1074,9 +1103,12 @@ private fun AmethystScreens(
                                                     runCatching { context.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
                                                 },
                                                 onDeleteAll = { graph.deleteHistory() },
+                                                onDelete = { id -> graph.deleteHistoryEntry(id) },
+                                                onPlayToggle = { id -> graph.historyPlayer.toggle(id) },
+                                                playingId = playingId,
+                                                recognizers = historyRecognizers,
+                                                onTranscribeAgain = { id, engineId -> graph.dictation.transcribeAgain(id, engineId) },
                                                 count = keptCount,
-                                                canTryAgain = canTryAgain,
-                                                onTryAgain = { graph.dictation.tryAgain(forHistory = true) },
                                             )
                                         }
                                         // Switched on, the graph forgets what is kept now.
@@ -1148,6 +1180,32 @@ private fun AmethystScreens(
                                                 // The security mode never writes the clipboard.
                                                 canCopy = SecurityMode.mayCopy(settings),
                                                 exits = exits,
+                                            )
+                                        }
+                                        SettingsPage.LOGS -> {
+                                            val ownServer = LogUploadSettings.ownServer(settings)
+                                            val storedKey = remember { graph.secretStore.get(LogUploadSettings.KEY_ALIAS) }
+                                            val prefillKey = remember(ownServer?.apiKeyAlias) { graph.secretStore.get(ownServer?.apiKeyAlias) }
+                                            val lastResult by graph.logUpload.lastResult.collectAsStateWithLifecycle()
+                                            LogUploadScreen(
+                                                settings = settings,
+                                                storedKey = storedKey,
+                                                prefillAddress = ownServer?.baseUrl,
+                                                prefillKey = prefillKey,
+                                                lastResult = lastResult,
+                                                onUpdateSettings = ::updateSettings,
+                                                onSaveKey = { value ->
+                                                    if (value.isBlank()) {
+                                                        graph.secretStore.clear(LogUploadSettings.KEY_ALIAS)
+                                                    } else {
+                                                        graph.secretStore.put(LogUploadSettings.KEY_ALIAS, value)
+                                                        graph.keySaved(LogUploadSettings.KEY_ALIAS)
+                                                    }
+                                                },
+                                                onSendNow = { baseUrl, key ->
+                                                    val root = LogUploadSettings(baseUrl = baseUrl).apiRoot()
+                                                    graph.logUpload.sendNow(root, key)
+                                                },
                                             )
                                         }
                                         SettingsPage.ABOUT -> {
@@ -1264,10 +1322,10 @@ private fun AmethystScreens(
                                             onDeleteModel = { id -> graph.whisperModels.delete(id) },
                                             enclaveLog = tinfoilLog,
                                             onVerifyEnclave = { url -> graph.tinfoilVerifier.verify(url, forceFresh = true) },
-                                            parakeetState = parakeetState,
-                                            onDownloadParakeet = { graph.parakeetModels.download() },
-                                            onCancelParakeet = { graph.parakeetModels.cancel() },
-                                            onDeleteParakeet = { graph.parakeetModels.delete() },
+                                            parakeetStates = parakeetStates,
+                                            onDownloadParakeet = { model -> graph.parakeetModels.download(model) },
+                                            onCancelParakeet = { model -> graph.parakeetModels.cancel(model) },
+                                            onDeleteParakeet = { model -> graph.parakeetModels.delete(model) },
                                         )
                                     }
                                 }

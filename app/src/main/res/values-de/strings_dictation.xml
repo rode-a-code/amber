@@ -32,6 +32,29 @@
     <string name="fallback_no_answer_on_phone">Keine Antwort. Auf dem Handy erkannt, Aufnahme vielleicht beim Server.</string>
     <string name="fallback_other_server">%1$s antwortete nicht. Stattdessen mit %2$s erkannt.</string>
     <string name="fallback_model_on_phone_failed">%1$s lief nicht. Stattdessen mit %2$s erkannt.</string>
+    <!-- Why nothing stepped in when the speech recognition failed (FallbackBlock): the way out for a toast, the reason for the screen. -->
+    <string name="fallback_block_off">Einspringen ist aus. Schalte es ein unter „Wenn der Server ausfällt“.</string>
+    <string name="fallback_block_off_note">Einspringen ist ausgeschaltet. Schalte es ein unter Spracherkennung → Wenn der Server ausfällt.</string>
+    <string name="fallback_block_no_phone_model">Auf dem Handy springt kein Modell ein. Lade Parakeet herunter.</string>
+    <string name="fallback_block_no_phone_model_note">Auf dem Handy kann kein Modell einspringen. Füge Parakeet unter Spracherkennung hinzu und lade es herunter.</string>
+    <string name="fallback_block_picked_removed">Die gewählte Spracherkennung zum Einspringen fehlt. Wähle eine andere.</string>
+    <string name="fallback_block_picked_removed_note">Die gewählte Spracherkennung zum Einspringen gibt es nicht mehr. Wähle unter „Wenn der Server ausfällt“ eine andere.</string>
+    <string name="fallback_block_less_private">%1$s springt nicht ein: weniger privat. Wähle eine andere.</string>
+    <string name="fallback_block_less_private_note">%1$s ist weniger privat und springt deshalb nicht ein. Wähle unter „Wenn der Server ausfällt“ eine andere.</string>
+    <string name="fallback_block_not_downloaded">%1$s ist nicht heruntergeladen. Lade es unter Spracherkennung herunter.</string>
+    <string name="fallback_block_not_downloaded_note">%1$s ist nicht heruntergeladen. Lade es unter Spracherkennung herunter.</string>
+    <string name="fallback_block_too_big">%1$s braucht mehr Speicher, als dieses Handy hat. Nutze einen Server.</string>
+    <string name="fallback_block_failed">%1$s lief auf dem Handy auch nicht: %2$s</string>
+
+    <!-- What is going on while the text is written (TranscribeStage): the bubble's caption and Home's line. -->
+    <string name="stage_connecting">Verbinde mit dem Server …</string>
+    <string name="stage_sending">Aufnahme wird gesendet …</string>
+    <string name="stage_server_loading_model">Modell wird auf dem Server geladen …</string>
+    <string name="stage_server_transcribing">Spracherkennung auf dem Server …</string>
+    <string name="stage_falling_back">Eine andere Spracherkennung springt ein …</string>
+    <string name="stage_phone_loading_model">Modell wird auf dem Handy geladen …</string>
+    <string name="stage_phone_transcribing">Spracherkennung auf dem Handy …</string>
+    <string name="stage_cleaning_up">Text wird bereinigt …</string>
 
     <string name="capture_no_16khz">Das Mikrofon unterstützt keine 16&#160;kHz.</string>
     <string name="capture_not_opened">Das Mikrofon ließ sich nicht öffnen.</string>

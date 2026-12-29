@@ -24,6 +24,8 @@
     <string name="engine_android_language">Android\'s speech recognition uses one language. If none is selected, it uses the phone\'s language.</string>
     <string name="engine_server_languages">The languages you dictate in. With one, the server writes in it and translates other languages. With several or none, the server detects the language.</string>
     <string name="engine_parakeet_languages">Parakeet detects the language automatically from the 25 European languages it knows. There\'s nothing to select.</string>
+    <string name="engine_parakeet_languages_unified">Parakeet Unified EN understands English only. There\'s nothing to select.</string>
+    <string name="engine_parakeet_languages_psy2">TranscribePsy2 detects the language automatically from the 8 European languages it knows: English, German, Dutch, Polish, Spanish, French, Italian and Portuguese. There\'s nothing to select.</string>
     <string name="languages_more">More languages</string>
     <string name="languages_fewer">Fewer languages</string>
     <string name="languages_phone">The phone\'s languages</string>
@@ -59,10 +61,12 @@
     <string name="model_english_only">This model only understands English.</string>
     <string name="progress_of">%1$d of %2$d MB</string>
     <string name="model_title">Model</string>
-    <string name="parakeet_subtitle">%1$s · %2$d MB · runs on this phone</string>
     <string name="parakeet_missing">A one-time download, best on Wi-Fi. While you dictate, it uses about 700 MB of memory, freed after three idle minutes.</string>
     <string name="parakeet_busy">Downloading… %1$d of %2$d MB</string>
-    <string name="parakeet_ready">Downloaded and checked.</string>
+    <string name="parakeet_models_subtitle">One model at a time is used for dictation. Download one, then tap Use.</string>
+    <string name="parakeet_note_v3">25 European languages, detected automatically, with punctuation. The best all-rounder.</string>
+    <string name="parakeet_note_unified">English only. The most accurate for English; punctuation a little less complete.</string>
+    <string name="parakeet_note_psy2">8 European languages, detected automatically: English, German, Dutch, Polish, Spanish, French, Italian and Portuguese. Smaller and faster, a little less accurate.</string>
     <string name="model_recommended">Recommended · %1$s</string>
     <string name="model_recommended_only">Recommended</string>
     <string name="whisper_none_picked">None selected. Whisper detects the language automatically.</string>

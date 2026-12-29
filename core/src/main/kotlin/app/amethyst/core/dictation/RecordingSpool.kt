@@ -5,6 +5,7 @@ import app.amethyst.core.capture.PcmAccumulator
 import app.amethyst.core.history.HistoryKeep
 import app.amethyst.core.history.HistoryLock
 import app.amethyst.core.history.HistoryRetention
+import app.amethyst.core.history.SealedRecording
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -13,7 +14,6 @@ import java.io.EOFException
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.util.Collections
 import java.util.IdentityHashMap
 
@@ -46,6 +46,10 @@ import java.util.IdentityHashMap
  * meanwhile and was cancelled while listening - stays in memory only. The history's keys going
  * ("Delete all", the history off: [deleteAll]) takes the spool with them.
  *
+ * A finished recording an entry of the history keeps is handed over by [detach]: its file
+ * leaves the spool and is the entry's audio, sealed as it is here. What stays in the spool is
+ * then only a recording an earlier process left before it was handed over.
+ *
  * Files and keystore: not on the main thread. The run's writer is fed on the recorder's thread
  * ([Writer.add]) and writes on another ([Writer.write]); everything else holds this one's lock.
  */
@@ -77,6 +81,11 @@ class RecordingSpool(
 
         private var index = 0
         private var closed = false
+        private var stopped = false
+
+        /** Handed to the history: the file is not this spool's any more. */
+        internal var detached = false
+            private set
 
         /**
          * The first [count] samples of [frame], as kept by the recorder; copied. Every full
@@ -115,19 +124,20 @@ class RecordingSpool(
 
         /** Seals [chunk] and adds it to the file. False when nothing was written: closed, or the key refused. */
         fun write(chunk: ShortArray): Boolean = synchronized(this) {
-            if (closed || chunk.isEmpty()) return false
-            val sealed = lock.seal(HistoryRetention.day(startedAt), bytes(chunk), associated(startedAt, sampleRate, index))
+            if (closed || detached || stopped || chunk.isEmpty()) return false
+            val sealed = lock.seal(HistoryRetention.day(startedAt), SealedRecording.pcmBytes(chunk), SealedRecording.associated(startedAt, sampleRate, index))
             if (sealed == null) {
-                // The phone is locked, or there is no key: nothing at all is kept of this one.
-                closeLocked()
+                // The phone is locked, or there is no key: nothing more is sealed, and what came
+                // before stays for the history to take (or as a leftover for Home).
+                stopped = true
                 return false
             }
             return try {
                 file.parentFile?.mkdirs()
                 val fresh = !file.exists()
                 FileOutputStream(file, true).use { out ->
-                    val record = ByteBuffer.allocate((if (fresh) HEADER_BYTES else 0) + 4 + sealed.size)
-                    if (fresh) record.put(MAGIC).put(VERSION).putInt(sampleRate)
+                    val record = ByteBuffer.allocate((if (fresh) SealedRecording.HEADER_BYTES else 0) + 4 + sealed.size)
+                    if (fresh) record.put(SealedRecording.header(sampleRate))
                     record.putInt(sealed.size).put(sealed)
                     out.write(record.array())
                 }
@@ -142,8 +152,23 @@ class RecordingSpool(
         /** Nothing more is written, and the file goes. */
         internal fun close() = synchronized(this) { closeLocked() }
 
+        /**
+         * Hands the file over to the history: no more chunks are written, the time beside it
+         * goes, and the sealed file is returned (null when there is nothing in it).
+         */
+        internal fun detach(): File? = synchronized(this) {
+            if (closed || detached) return null
+            detached = true
+            stopped = true
+            untilFile(file).delete()
+            val taken = file.takeIf { it.isFile && it.length() > SealedRecording.HEADER_BYTES }
+            if (taken == null) file.delete()
+            taken
+        }
+
         private fun closeLocked() {
             closed = true
+            stopped = true
             file.delete()
             untilFile(file).delete()
         }
@@ -191,6 +216,10 @@ class RecordingSpool(
      */
     @Synchronized
     fun ended(writer: Writer) {
+        if (writer.detached) {
+            writers -= writer
+            return
+        }
         val audio = writer.audio
         if (audio != null && (kept.recording() === audio || audio in using)) {
             hold(Kept(writer.file, audio, writer))
@@ -198,6 +227,28 @@ class RecordingSpool(
             writer.close()
             writers -= writer
         }
+    }
+
+    /**
+     * Hands [writer]'s finished sealed file to the history, off the spool: once taken, no
+     * leftover is offered of it and this spool neither prunes nor deletes it. The name stays
+     * this process's own, since the history may only move the file later (the phone locked).
+     * Null when there is nothing in it, or it was handed over or closed before.
+     */
+    @Synchronized
+    fun detach(writer: Writer): File? {
+        writers -= writer
+        return writer.detach()
+    }
+
+    /** Drops [writer]'s recording: its file goes, whether it was taken before or not. */
+    @Synchronized
+    fun discard(writer: Writer) {
+        writers -= writer
+        own -= writer.file.name
+        val file = writer.detach() ?: writer.file
+        file.delete()
+        untilFile(file).delete()
     }
 
     /**
@@ -365,8 +416,8 @@ class RecordingSpool(
     /** The samples sealed in [file], up to the first chunk that is not whole or does not open; null with none. */
     private fun open(file: File, startedAt: Long): PcmAudio? = try {
         DataInputStream(file.inputStream().buffered()).use { input ->
-            val magic = ByteArray(MAGIC.size).also(input::readFully)
-            if (!magic.contentEquals(MAGIC) || input.readByte() != VERSION) return null
+            val magic = ByteArray(SealedRecording.MAGIC.size).also(input::readFully)
+            if (!magic.contentEquals(SealedRecording.MAGIC) || input.readByte() != SealedRecording.VERSION) return null
             val sampleRate = input.readInt()
             if (sampleRate <= 0) return null
             // Chunk by chunk into an accumulator: an hour's recording is kept in blocks, never
@@ -379,16 +430,15 @@ class RecordingSpool(
                 } catch (e: EOFException) {
                     break
                 }
-                if (size <= 0 || size > MAX_SEALED_BYTES) break
+                if (size <= 0 || size > SealedRecording.MAX_SEALED_BYTES) break
                 val sealed = ByteArray(size)
                 try {
                     input.readFully(sealed)
                 } catch (e: EOFException) {
                     break
                 }
-                val plain = lock.open(HistoryRetention.day(startedAt), sealed, associated(startedAt, sampleRate, index)) ?: break
-                val samples = ShortArray(plain.size / 2)
-                ByteBuffer.wrap(plain).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(samples)
+                val plain = lock.open(HistoryRetention.day(startedAt), sealed, SealedRecording.associated(startedAt, sampleRate, index)) ?: break
+                val samples = SealedRecording.samplesOf(plain)
                 out.append(samples, samples.size)
                 index++
             }
@@ -420,19 +470,5 @@ class RecordingSpool(
 
         private const val SUFFIX = ".rec"
         private const val UNTIL = ".until"
-        private val MAGIC = "AMSP".toByteArray()
-        private const val VERSION: Byte = 1
-        private const val HEADER_BYTES = 4 + 1 + 4
-
-        /** Far above a sealed chunk (64 KB at 16 kHz, plus nonce and tag): a length beyond it is no chunk of ours. */
-        private const val MAX_SEALED_BYTES = 1 shl 20
-
-        private fun associated(startedAt: Long, sampleRate: Int, index: Int) = "amber-spool:$startedAt:$sampleRate:$index".toByteArray()
-
-        private fun bytes(samples: ShortArray): ByteArray {
-            val buffer = ByteBuffer.allocate(samples.size * 2).order(ByteOrder.LITTLE_ENDIAN)
-            buffer.asShortBuffer().put(samples)
-            return buffer.array()
-        }
     }
 }

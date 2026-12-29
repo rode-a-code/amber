@@ -36,6 +36,14 @@ object Fallback {
     }
 
     /**
+     * Whether [failure] is of a kind another engine could fix, wherever it happened: a server
+     * that could not serve or was not reached, or a model on the phone that failed. False for
+     * what needs the user - a refused key, a bad request - where no detour would help, and
+     * nothing has to be explained ([FallbackBlock.noneLeft]).
+     */
+    fun anotherCouldHelp(failure: SttFailure): Boolean = failure.worthAnotherEngine || failure.localModelFailed
+
+    /**
      * The trust a text recognized elsewhere after [failure] really has: the first server's,
      * unless the connection provably never opened - and never better than the fallback's own.
      */

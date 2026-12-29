@@ -21,6 +21,7 @@ enum class SettingsPage {
     RELIABILITY,
     STATS,
     DIAGNOSTICS,
+    LOGS,
     UPDATES,
     LICENSES,
     PRIVACY_POLICY,

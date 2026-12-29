@@ -19,6 +19,7 @@ import app.amethyst.core.engine.Servers
 import app.amethyst.core.engine.SttEngine
 import app.amethyst.core.engine.SttFailure
 import app.amethyst.core.engine.sherpa.ParakeetEngine
+import app.amethyst.core.engine.sherpa.ParakeetModels
 import app.amethyst.core.engine.whisper.WhisperCppEngine
 import app.amethyst.core.engine.whisper.WhisperInput
 import app.amethyst.core.engine.whisper.WhisperModels
@@ -137,18 +138,28 @@ class EngineFactory(
             }
         }
 
-        EngineKind.LOCAL_SHERPA -> if (parakeetModels.isReady()) {
-            Result.success(
-                ParakeetEngine(
-                    id = config.id,
-                    displayName = config.displayName,
-                    modelDir = parakeetModels.dir.path,
-                    runtime = sherpaRuntime,
-                    compute = sherpaRuntime.dispatcher,
-                ),
-            )
-        } else {
-            Result.failure(notUsable(parakeetModels.health(), Problem.ParakeetModelMissing, "LOCAL_SHERPA model missing", Problem.ModelDamaged))
+        EngineKind.LOCAL_SHERPA -> {
+            val model = ParakeetModels.byId(config.modelId)
+            if (model != null && parakeetModels.isReady(model)) {
+                Result.success(
+                    ParakeetEngine(
+                        id = config.id,
+                        displayName = config.displayName,
+                        modelDir = parakeetModels.dirOf(model).path,
+                        runtime = sherpaRuntime,
+                        compute = sherpaRuntime.dispatcher,
+                    ),
+                )
+            } else {
+                Result.failure(
+                    notUsable(
+                        model?.let(parakeetModels::health),
+                        Problem.ParakeetModelMissing,
+                        "LOCAL_SHERPA model ${config.modelId ?: ParakeetModels.default.id} missing",
+                        Problem.ModelDamaged,
+                    ),
+                )
+            }
         }
 
         EngineKind.ELEVENLABS_REALTIME -> Result.failure(

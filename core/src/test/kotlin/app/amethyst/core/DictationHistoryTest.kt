@@ -1,19 +1,27 @@
 package app.amethyst.core
 
+import app.amethyst.core.audio.PcmAudio
+import app.amethyst.core.dictation.KeptDictation
+import app.amethyst.core.dictation.RecordingSpool
 import app.amethyst.core.history.AesGcmLock
 import app.amethyst.core.history.DictationHistory
 import app.amethyst.core.history.HistoryEntry
 import app.amethyst.core.history.HistoryKeep
+import app.amethyst.core.history.HistoryLimit
 import app.amethyst.core.history.HistoryRetention
 import app.amethyst.core.privacy.SecurityMode
 import app.amethyst.core.settings.AmethystSettings
 import app.amethyst.core.settings.PrivacySettings
+import java.io.File
 import java.nio.file.Files
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class DictationHistoryTest {
@@ -36,6 +44,130 @@ class DictationHistoryTest {
     private val history = DictationHistory(file, lock) { now }
 
     private fun newKey(): SecretKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+
+    private fun audio() = PcmAudio(ShortArray(1_600) { (it % 97).toShort() })
+
+    private fun audioFiles(): List<File> = File(file.parentFile, "audio").listFiles().orEmpty().filter { it.isFile }
+
+    @Test
+    fun `keeps at most the chosen number of dictations, with their recordings`() {
+        val ids = (1..6).map { i ->
+            val id = now + i * 1_000L
+            assertTrue(history.create(id, null, history.ticket(), HistoryLimit.FIVE) { HistoryKeep.DAY })
+            assertTrue(history.writeAudio(id, audio()))
+            id
+        }
+        assertEquals(5, history.count(HistoryKeep.DAY, HistoryLimit.FIVE))
+        assertEquals(ids.drop(1).reversed(), history.entries(HistoryKeep.DAY, HistoryLimit.FIVE).map { it.atMillis })
+        assertTrue(history.entries(HistoryKeep.DAY, HistoryLimit.FIVE).all { it.hasAudio })
+        assertEquals(ids.drop(1).map { "$it.rec" }.toSet(), audioFiles().map { it.name }.toSet())
+        assertFalse(history.hasAudio(ids.first()))
+    }
+
+    @Test
+    fun `what is past its time goes with its recording`() {
+        val id = now
+        assertTrue(history.create(id, "com.whatsapp", history.ticket(), HistoryLimit.FIVE) { HistoryKeep.DAY })
+        assertTrue(history.writeAudio(id, audio()))
+        assertTrue(history.hasAudio(id))
+        assertEquals(1, audioFiles().size)
+        now += 25 * hour
+        assertEquals(0, history.count(HistoryKeep.DAY, HistoryLimit.FIVE))
+        assertFalse(history.hasAudio(id))
+        assertTrue(audioFiles().isEmpty())
+    }
+
+    @Test
+    fun `an entry is created before its words and gets them or the failure message`() {
+        val id = now
+        assertTrue(history.create(id, "com.whatsapp", history.ticket(), HistoryLimit.FIVE) { HistoryKeep.DAY })
+        assertTrue(history.writeAudio(id, audio()))
+        val pending = history.entries(HistoryKeep.DAY, HistoryLimit.FIVE).single()
+        assertEquals("", pending.text)
+        assertFalse(pending.failed)
+        assertTrue(pending.hasAudio)
+
+        // Recognition failed: its message, marked failed, still with its recording.
+        assertTrue(history.finish(id, "No connection", failed = true, ticket = history.ticket()))
+        val failed = history.entries(HistoryKeep.DAY, HistoryLimit.FIVE).single()
+        assertEquals("No connection", failed.text)
+        assertTrue(failed.failed)
+        assertTrue(failed.hasAudio)
+
+        // Transcribed again: the words replace the message; a later failure does not take them.
+        assertTrue(history.finish(id, "Hallo", ticket = history.ticket()))
+        val done = history.entries(HistoryKeep.DAY, HistoryLimit.FIVE).single()
+        assertEquals("Hallo", done.text)
+        assertFalse(done.failed)
+        assertFalse(history.finish(id, "Server down", failed = true, ticket = history.ticket()))
+        assertEquals("Hallo", history.entries(HistoryKeep.DAY, HistoryLimit.FIVE).single().text)
+
+        // A failure only ever updates an existing entry, never inserts one.
+        assertFalse(history.finish(now + 1, "zu spät", failed = true, ticket = history.ticket()))
+        assertEquals(1, history.count(HistoryKeep.DAY, HistoryLimit.FIVE))
+
+        // Delete one takes the entry and its recording.
+        assertTrue(history.remove(id))
+        assertTrue(history.entries(HistoryKeep.DAY, HistoryLimit.FIVE).isEmpty())
+        assertFalse(history.hasAudio(id))
+        assertTrue(audioFiles().isEmpty())
+    }
+
+    @Test
+    fun `delete all, history off and an unusable key take the recordings too`() {
+        val first = now
+        assertTrue(history.create(first, null, history.ticket()) { HistoryKeep.DAY })
+        assertTrue(history.writeAudio(first, audio()))
+        history.prune(HistoryKeep.OFF)
+        assertFalse(history.hasAudio(first))
+        assertTrue(audioFiles().isEmpty())
+
+        val second = now + 1_000
+        assertTrue(history.create(second, null, history.ticket()) { HistoryKeep.DAY })
+        assertTrue(history.writeAudio(second, audio()))
+        history.deleteAll()
+        assertFalse(history.hasAudio(second))
+        assertTrue(audioFiles().isEmpty())
+
+        val third = now + 2_000
+        assertTrue(history.create(third, null, history.ticket()) { HistoryKeep.DAY })
+        assertTrue(history.writeAudio(third, audio()))
+        // The keys are gone - not merely locked: the history starts over, with what it held.
+        keys.clear()
+        assertTrue(history.entries(HistoryKeep.DAY).isEmpty())
+        assertFalse(history.hasAudio(third))
+        assertTrue(audioFiles().isEmpty())
+    }
+
+    @Test
+    fun `a finished spool recording is handed to the history and opens there`() {
+        val spoolDir = Files.createTempDirectory("spool").toFile()
+        val spool = RecordingSpool(spoolDir, lock, KeptDictation({ now })) { now }
+        val writer = assertNotNull(spool.begin(HistoryKeep.DAY))
+        val samples = ShortArray(48_000) { (it % 1_000).toShort() }
+        val frame = ShortArray(480)
+        var at = 0
+        while (at < samples.size) {
+            val n = minOf(frame.size, samples.size - at)
+            samples.copyInto(frame, 0, at, at + n)
+            writer.add(frame, n) { chunk -> writer.write(chunk) }
+            at += n
+        }
+        val recorded = PcmAudio(samples)
+        writer.finish(recorded)?.let(writer::write)
+        val handed = assertNotNull(spool.detach(writer))
+        // Until the history takes it (at once, or on unlock) it is this process's own file,
+        // never a leftover to be offered a second time.
+        assertNull(spool.leftover(HistoryKeep.DAY))
+        val id = writer.startedAt
+        assertTrue(history.create(id, null, history.ticket()) { HistoryKeep.DAY })
+        assertTrue(history.adoptAudio(id, handed))
+        assertTrue(spoolDir.listFiles().orEmpty().none { it.isFile })
+        assertContentEquals(samples, assertNotNull(history.openAudio(id)).samples)
+        // Its run's end does not delete what the history took.
+        spool.ended(writer)
+        assertTrue(history.hasAudio(id))
+    }
 
     @Test
     fun `a dictation is kept with its app and time, newest first`() {

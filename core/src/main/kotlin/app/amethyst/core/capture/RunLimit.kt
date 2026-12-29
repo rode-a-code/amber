@@ -39,6 +39,17 @@ class RunLimit(
     }
 
     /**
+     * A fallback on the phone takes the recording over from now on and needs [ms] for it
+     * ([app.amethyst.core.settings.CaptureSettings.fallbackMs]): the run may take that long from
+     * here when it could not before - the one call that makes the limit longer. What it had
+     * before stays when that is more.
+     */
+    @Synchronized
+    fun fallbackNeeds(ms: Long) {
+        limitMs = maxOf(limitMs, elapsedMs() + ms.coerceAtLeast(0))
+    }
+
+    /**
      * How long a step of its own [ownMs] may take inside this run, leaving [reserveMs] for what
      * must come after it - the text going into the field: its own time, or what the run has
      * left, whichever ends first. Zero or less when nothing is left for it. A cleanup cut short

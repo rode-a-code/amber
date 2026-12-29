@@ -805,7 +805,8 @@ private fun StatusLine(
                     }
                 }
 
-                is DictationState.Transcribing -> Hint(stringResource(R.string.home_writing), AmberPalette.Text, live)
+                // What is going on just now - connecting, sending, the server loading its model - as the bubble's caption says it.
+                is DictationState.Transcribing -> Hint(Texts.stage(LocalContext.current, current.stage), AmberPalette.Text, live)
 
                 is DictationState.Done -> {
                     Row(

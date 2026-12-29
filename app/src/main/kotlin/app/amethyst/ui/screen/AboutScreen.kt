@@ -55,6 +55,8 @@ fun AboutScreen(
             RowDivider()
             NavRow(stringResource(R.string.settings_diagnostics), words(SettingsSummaries.diagnostics(diagnosticsCount)), icon = AmberIcons.Bug) { onOpen(SettingsPage.DIAGNOSTICS) }
             RowDivider()
+            NavRow(stringResource(R.string.settings_logs), words(SettingsSummaries.onOff(settings.logs.enabled)), icon = AmberIcons.Subject) { onOpen(SettingsPage.LOGS) }
+            RowDivider()
             NavRow(
                 stringResource(R.string.settings_licenses), stringResource(R.string.settings_licenses_summary), icon = AmberIcons.Subject, summaryMaxLines = 2,
             ) { onOpen(SettingsPage.LICENSES) }

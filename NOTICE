@@ -130,6 +130,10 @@ Speech models are not part of the app; Amber downloads them when you choose one:
 
 - Parakeet TDT 0.6B v3 (NVIDIA), via sherpa-onnx - CC BY 4.0
   (https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3)
+- Parakeet Unified EN 0.6B (NVIDIA), via sherpa-onnx - NVIDIA Open Model License
+  (https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/)
+- TranscribePsy2 250M EU-sub (Tether/QVAC) - Apache License 2.0, distilled from Parakeet TDT
+  0.6B v3 (NVIDIA, CC BY 4.0) (https://huggingface.co/qvac/TranscribePsy2-250M-EU-sub)
 - FUTO voice input models, Whisper fine-tunes (https://huggingface.co/futo-org) - Apache License 2.0
   on their model cards (the fine-tuning code, https://github.com/futo-org/whisper-acft, is MIT)
 - Whisper large-v3-turbo (OpenAI) in ggml form - MIT License

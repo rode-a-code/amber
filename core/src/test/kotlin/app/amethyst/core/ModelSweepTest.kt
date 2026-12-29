@@ -1,6 +1,7 @@
 package app.amethyst.core
 
 import app.amethyst.core.engine.ModelSweep
+import app.amethyst.core.engine.sherpa.ParakeetModels
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -52,5 +53,16 @@ class ModelSweepTest {
     @Test
     fun `nothing is swept when no current model is known`() {
         assertEquals(emptyList(), ModelSweep.stale(listOf("base-q5.bin", "parakeet-old/"), emptySet()))
+    }
+
+    @Test
+    fun `every Parakeet variant folder stays current`() {
+        val variants = ParakeetModels.all.map { it.id }
+        assertEquals(
+            listOf("parakeet-tdt-0.6b-v3-int8", "parakeet-unified-en-0.6b-int8", "transcribepsy2-250m-eu-sub-int8"),
+            variants,
+        )
+        val folders = variants.map { "$it/" }
+        assertEquals(emptyList(), ModelSweep.stale(folders, variants.toSet()))
     }
 }

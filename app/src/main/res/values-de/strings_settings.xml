@@ -12,6 +12,17 @@
     <string name="settings_reliability">Zuverlässigkeit</string>
     <string name="settings_statistics">Statistik</string>
     <string name="settings_diagnostics">Diagnose</string>
+    <string name="settings_logs">Protokolle an einen Server senden</string>
+    <string name="logs_switch_note">Sendet Ereignisse über sayEmber selbst an deinen Server. Nie, was du diktierst.</string>
+    <string name="logs_what_sent">Nur Ereignisse: App-Version, Kennungen von Spracherkennung und Modell, Schritte mit Dauer, HTTP-Status, Fehlerart, Entscheidungen beim Einspringen und der letzte Beendigungsgrund. Nie diktierte Wörter, Aufnahmen, Eigene Wörter, Text aus einem Feld, die Adresse oder der Schlüssel. Auf dem Handy höchstens 1&#160;MB, solange der Server nicht erreichbar ist.</string>
+    <string name="logs_server">Server</string>
+    <string name="logs_address_note">Die Adresse deines eigenen Servers, solange das Feld leer ist</string>
+    <string name="logs_status">Status</string>
+    <string name="logs_last_send">Letzter Versand</string>
+    <string name="logs_never_sent">Noch nicht gesendet</string>
+    <string name="logs_result_ok">OK</string>
+    <string name="logs_result_error">Fehlgeschlagen</string>
+    <string name="logs_send_now">Jetzt senden</string>
     <string name="settings_updates">Updates</string>
     <string name="settings_licenses">Lizenzen</string>
     <string name="settings_licenses_summary">Apache 2.0 und woraus sayEmber besteht</string>

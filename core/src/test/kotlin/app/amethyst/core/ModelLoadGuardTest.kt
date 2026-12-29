@@ -9,7 +9,7 @@ import app.amethyst.core.engine.ModelLoadGuard.Verdict
 import app.amethyst.core.engine.ModelLoadMarks
 import app.amethyst.core.engine.ModelMarkedDamaged
 import app.amethyst.core.engine.Problem
-import app.amethyst.core.engine.sherpa.ParakeetModel
+import app.amethyst.core.engine.sherpa.ParakeetModels
 import app.amethyst.core.engine.whisper.WhisperModels
 import app.amethyst.core.dictation.ExitRecords
 import app.amethyst.core.dictation.SystemExit
@@ -174,9 +174,9 @@ class ModelLoadGuardTest {
     @Test
     fun `every Parakeet file that is not there or not whole is broken`() {
         val empty = Files.createTempDirectory("parakeet").toFile()
-        assertEquals(ParakeetModel.FILES, ParakeetModel.brokenFiles(empty))
+        assertEquals(ParakeetModels.V3.files, ParakeetModels.V3.brokenFiles(empty))
         File(empty, "tokens.txt").writeText("not the tokens")
-        assertEquals(ParakeetModel.FILES, ParakeetModel.brokenFiles(empty))
+        assertEquals(ParakeetModels.V3.files, ParakeetModels.V3.brokenFiles(empty))
     }
 
     // The guard's files: what the app keeps in noBackupFilesDir.

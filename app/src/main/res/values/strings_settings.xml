@@ -12,6 +12,17 @@
     <string name="settings_reliability">Reliability</string>
     <string name="settings_statistics">Statistics</string>
     <string name="settings_diagnostics">Diagnostics</string>
+    <string name="settings_logs">Send logs to a server</string>
+    <string name="logs_switch_note">Sends events about sayEmber itself to your server. Never what you dictate.</string>
+    <string name="logs_what_sent">Only events: app version, speech recognition and model ids, stages with durations, HTTP status, failure type, fallback decisions and the last exit reason. Never dictated words, recordings, own words, the text of a field, the address or the key. At most 1 MB on the phone while the server can\'t be reached.</string>
+    <string name="logs_server">Server</string>
+    <string name="logs_address_note">Your own server\'s address while this is empty</string>
+    <string name="logs_status">Status</string>
+    <string name="logs_last_send">Last send</string>
+    <string name="logs_never_sent">Not sent yet</string>
+    <string name="logs_result_ok">OK</string>
+    <string name="logs_result_error">Failed</string>
+    <string name="logs_send_now">Send now</string>
     <string name="settings_updates">Updates</string>
     <string name="settings_licenses">Licenses</string>
     <string name="settings_licenses_summary">Apache 2.0, and the open-source parts sayEmber uses</string>

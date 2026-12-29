@@ -67,18 +67,23 @@ import app.amethyst.core.engine.EnginePresets
 import app.amethyst.core.engine.EngineRouting
 import app.amethyst.core.engine.EngineTrust
 import app.amethyst.core.engine.Fallback
+import app.amethyst.core.engine.FallbackBlock
 import app.amethyst.core.engine.FallbackNotice
 import app.amethyst.core.engine.ListenCallbacks
 import app.amethyst.core.engine.OpenAiCompatibleEngine
 import app.amethyst.core.engine.Problem
 import app.amethyst.core.engine.ReadyFallback
 import app.amethyst.core.engine.SelfCapturingSttEngine
+import app.amethyst.core.engine.ServerModelWatch
 import app.amethyst.core.engine.Servers
 import app.amethyst.core.engine.SttEngine
 import app.amethyst.core.engine.SttFailure
 import app.amethyst.core.engine.TranscribeOptions
+import app.amethyst.core.engine.TranscribeStage
+import app.amethyst.core.engine.TranscribeStages
 import app.amethyst.core.engine.WaitProgress
 import app.amethyst.core.engine.sherpa.ParakeetEngine
+import app.amethyst.core.engine.sherpa.ParakeetModels
 import app.amethyst.core.engine.whisper.WhisperCppEngine
 import app.amethyst.core.engine.whisper.WhisperModels
 import app.amethyst.core.insert.InputProbe
@@ -92,6 +97,7 @@ import app.amethyst.core.net.ConnectionWarmUp
 import app.amethyst.core.privacy.TrustLevel
 import app.amethyst.core.settings.AmethystSettings
 import app.amethyst.core.settings.AppProfiles
+import app.amethyst.core.settings.CaptureSettings
 import app.amethyst.core.settings.CleanupChoice
 import app.amethyst.core.settings.EngineConfig
 import app.amethyst.core.settings.LanguageList
@@ -124,6 +130,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -224,11 +231,47 @@ class DictationController(
     private var wait: WaitProgress? = null
 
     /**
+     * What is going on while this run waits for its text, stage by stage with their durations
+     * ([TranscribeStages]) - for the bubble's caption ([working]) and the log server. A new one
+     * for every run ([resetRunState]).
+     */
+    @Volatile
+    private var stages: TranscribeStages = TranscribeStages(SystemClock::elapsedRealtime)
+
+    /** How the text prepared on the phone during a server's recording failed, if it did ([raceWithPrepared]). */
+    @Volatile
+    private var preparedFailure: SttFailure? = null
+
+    /**
      * This dictation's recording once it is complete - what "Try again" gets, should recognition
      * fail. Only for as long as its run lasts: the run lets go of it when it ends.
      */
     @Volatile
     private var runAudio: PcmAudio? = null
+
+    /** This run's history entry, once its recording ended: its id is the recording's start. */
+    @Volatile
+    private var runHistoryId: Long? = null
+
+    /** The history ticket taken when this run's recording began; a "Delete all" later refuses updates. */
+    @Volatile
+    private var runHistoryTicket: Long = 0
+
+    /** This run reuses an entry an earlier failed dictation saved ([tryAgain]); a cancel leaves it. */
+    @Volatile
+    private var runHistoryAdopted = false
+
+    /** The history entry of the recording kept for "Try again" (a retry updates it, never adds one). */
+    @Volatile
+    private var keptHistoryId: Long? = null
+
+    /** The history ticket of that kept recording's entry. */
+    @Volatile
+    private var keptHistoryTicket: Long = 0
+
+    /** This run transcribes a history entry again: no microphone, no field, no kept recording touched. */
+    @Volatile
+    private var retranscribing = false
 
     /**
      * This run's words are going into the field ([beginDelivery]): from there nothing stops
@@ -363,11 +406,16 @@ class DictationController(
             skipCleanup = CompletableDeferred()
             fellBack = null
             fellBackFrom = null
+            runHistoryId = null
+            runHistoryAdopted = false
+            retranscribing = false
         }
         runEngineId = engineId
         recordingPause = RecordingPause()
         runLimit = null
         wait = null
+        stages = TranscribeStages(SystemClock::elapsedRealtime)
+        preparedFailure = null
         runAudio = null
         runWords = null
         delivering = false
@@ -609,6 +657,8 @@ class DictationController(
         if (state !is DictationState.Starting && state !is DictationState.Listening) return false
         if (_mode.value != RunMode.COMMAND) {
             _mode.value = RunMode.COMMAND
+            // A command is not a dictation: no entry in the history, nor its recording.
+            deleteRunHistory()
             capCommand()
         }
         return true
@@ -652,6 +702,12 @@ class DictationController(
         handover.cancel()
         // Its account goes into the run's trace while that is still this run's.
         runProbe?.stop()
+        // A history entry being transcribed again is not this dictation's: stopping leaves it.
+        if (retranscribing) {
+            job?.cancel()
+            _state.value = DictationState.Idle
+            return false
+        }
         // Under the lock [beginDelivery] takes: a cancel comes either before the words go in -
         // the recording kept, the insertion stopped there - or after, keeping nothing.
         val keptNow = synchronized(deliveryLock) {
@@ -660,8 +716,26 @@ class DictationController(
             job?.cancel()
             keep
         }
+        // A cancelled dictation leaves no entry in the history, nor its recording - one it
+        // adopted from an earlier failed dictation ([tryAgain]) stays for another go.
+        if (runHistoryAdopted) {
+            runHistoryId = null
+            runHistoryTicket = 0
+            runHistoryAdopted = false
+        } else {
+            // The entry goes, so "Try again" must not take it over.
+            if (keptHistoryId == runHistoryId) keptHistoryId = null
+            deleteRunHistory()
+        }
         _state.value = DictationState.Idle
         return keptNow
+    }
+
+    /** Deletes this run's history entry and its recording, if it has one yet. */
+    private fun deleteRunHistory() {
+        val id = runHistoryId ?: return
+        runHistoryId = null
+        graph.deleteHistoryEntry(id)
     }
 
     /**
@@ -695,6 +769,8 @@ class DictationController(
      * meanwhile and how to get it - the note at the time was shown to a dark screen.
      */
     fun screenBack() {
+        // The phone is unlocked again: what the history held while it was locked is written now.
+        graph.flushHistory()
         if (!keptWhileScreenOff) return
         keptWhileScreenOff = false
         // The security mode kept no copy: nothing to insert again.
@@ -914,7 +990,11 @@ class DictationController(
      * kept recording to recognize again ([tryAgain]) instead of recording.
      */
     private suspend fun run(source: TriggerSource, token: Int, retry: PcmAudio? = null) {
-        _state.value = if (retry == null) DictationState.Starting else DictationState.Transcribing()
+        // This run's own, though a run cancelled late may still finish after a newer one began:
+        // its stages and log lines stay its own.
+        val serial = runSerial
+        val runStages = stages
+        _state.value = if (retry == null) DictationState.Starting else working(runStages = runStages)
         // This run's, set back by whatever started it ([resetRunState]).
         val pause = recordingPause
 
@@ -942,6 +1022,13 @@ class DictationController(
                 return
             }
             engineId = engineConfig.id
+            // Where the wait will begin once the recording is in; a kept recording recognized
+            // again waits from here ([working]).
+            beginStages(engineConfig, serial, runStages)
+            graph.logUpload.log(
+                "run_start", "run" to runSerial, "engine" to engineConfig.id, "kind" to engineConfig.kind.name, "model" to engineConfig.modelId,
+                "again" to (retry != null), "command" to (_mode.value == RunMode.COMMAND), "prepare_on" to (_mode.value == RunMode.DICTATION && settings.fallback.prepare),
+            )
 
             val engine = graph.engineFactory.create(engineConfig).getOrElse { error ->
                 fail(failureOf(error), remedy = remedyOf(error), details = listOf("engine ${engineConfig.id} could not be set up: ${technicalOf(error)}"))
@@ -957,7 +1044,8 @@ class DictationController(
             val options = TranscribeOptions(languageTag = LanguageList.forDictation(engineConfig), vocabularyHint = settings.words.hint())
             val appLabels = appLabelsOnce()
             if (engine is ParakeetEngine) {
-                trace?.modelWarm = graph.sherpaRuntime.isLoaded(graph.parakeetModels.dir.path)
+                val model = ParakeetModels.byId(engineConfig.modelId)
+                trace?.modelWarm = model != null && graph.sherpaRuntime.isLoaded(graph.parakeetModels.dirOf(model).path)
             }
             if (engine is WhisperCppEngine) {
                 val modelId = engineConfig.modelId ?: WhisperModels.default.id
@@ -993,15 +1081,20 @@ class DictationController(
                         failRecognition(
                             SttFailure(Problem.RecordsByItself(engineConfig.displayName), "the kept recording cannot go to a recognizer that records by itself"),
                             details = emptyList(),
+                            serial = serial, runStages = runStages,
                         )
                         null
                     }
-                    retry != null -> recognizeKept(engine, options, retry, estimateKey, appLabels, limit)
-                    engine is SelfCapturingSttEngine -> listenWithEngine(engine, options, source, limit)
+                    retry != null -> recognizeKept(engine, options, retry, estimateKey, appLabels, limit, serial, runStages)
+                    engine is SelfCapturingSttEngine -> listenWithEngine(engine, options, source, limit, serial, runStages)
                     else -> {
                         // A dictation's recording goes to the disk as it is made, sealed - not a command's, which is said again.
-                        if (_mode.value == RunMode.DICTATION) spool = graph.spoolWriter.begin(SecurityMode.historyKeep(graph.loadedSettings.value))
-                        recordThenTranscribe(engine, engineConfig, options, source, estimateKey, appLabels, pause, limit, spool)
+                        if (_mode.value == RunMode.DICTATION) {
+                            // Taken now, so a "Delete all" or the security mode before its end refuses the entry.
+                            runHistoryTicket = graph.history.ticket()
+                            spool = graph.spoolWriter.begin(SecurityMode.historyKeep(graph.loadedSettings.value))
+                        }
+                        recordThenTranscribe(engine, engineConfig, options, source, estimateKey, appLabels, pause, limit, spool, serial, runStages)
                     }
                 } ?: run {
                     // The failure was already reported.
@@ -1017,7 +1110,7 @@ class DictationController(
                 } else {
                     scratched(transcript, settings)?.let { words ->
                         runWords = words
-                        val cleaned = cleanUp(words)
+                        val cleaned = cleanUp(words, serial, runStages)
                         runWords = cleaned
                         deliver(cleaned, settings, engineConfig.id)
                     }
@@ -1107,6 +1200,8 @@ class DictationController(
                 if (currentCoroutineContext()[Job]?.isCancelled == true && busy && !handover.pending) _state.value = DictationState.Idle
             }
             openedEngine?.let { runCatching { it.close() } }
+            endStages(serial, runStages)
+            graph.logUpload.flush()
             graph.scheduleModelRelease()
             // A run that ended without words - failed, cancelled, timed out - stops its probe
             // too, into its own trace only.
@@ -1192,6 +1287,8 @@ class DictationController(
         options: TranscribeOptions,
         source: TriggerSource,
         limit: RunLimit,
+        serial: Int,
+        runStages: TranscribeStages,
     ): Transcript? {
         selfCapturing.set(engine)
         // A tap that came while the run was starting found no recognizer to stop: it is due
@@ -1245,7 +1342,9 @@ class DictationController(
         trace?.transcribingEnds()
         // Also when the recognizer ended by itself, with no tap that told the limit.
         limit.recordingEnded(graph.settings.value.capture.afterRecordingMs(limit.elapsedMs()))
-        _state.value = DictationState.Transcribing()
+        // The words are Android's own; what is left is the cleanup, if one runs.
+        enterStage(TranscribeStage.CLEANING_UP, serial, runStages, onPhone = null)
+        showWorking(serial, runStages)
         if (endedByCall) {
             trace?.ended = "ended: a call started during the recording"
             // Said as the call, also when the recognizer then found nothing: that is why.
@@ -1299,6 +1398,9 @@ class DictationController(
         limit: RunLimit,
         /** Where the recording goes on disk as it is made; null for none. */
         spool: SpoolWriter.Run?,
+        /** This run's serial and stages, so a late callback changes no other run's. */
+        serial: Int,
+        runStages: TranscribeStages,
     ): Transcript? {
         _state.value = DictationState.Listening()
         loudness = LoudnessLog()
@@ -1360,6 +1462,30 @@ class DictationController(
         if (outcome !is AudioCapture.Outcome.Captured) prepared?.drop()
         // Its last part to the disk; the run's end decides whether it stays there ([SpoolWriter.ended]).
         spool?.recorded((outcome as? AudioCapture.Outcome.Captured)?.audio ?: (outcome as? AudioCapture.Outcome.Discarded)?.audio)
+
+        // The recording ended: its history entry begins now, before recognition, with its
+        // recording - its words or the failure message follow. A command, a recording paused
+        // away and one too short for a history leave none; a cancelled run deletes its own.
+        val recordedAudio = (outcome as? AudioCapture.Outcome.Captured)?.audio ?: (outcome as? AudioCapture.Outcome.Discarded)?.audio
+        val run = spool
+        val keepsEntry = _mode.value == RunMode.DICTATION && run != null &&
+            (outcome is AudioCapture.Outcome.Captured ||
+                (outcome is AudioCapture.Outcome.Discarded && outcome.reason != DiscardReason.PAUSED_TOO_LONG && outcome.reason != DiscardReason.TOO_SHORT))
+        if (keepsEntry && run != null) {
+            val file = graph.spoolWriter.handOff(run)
+            val id = run.startedAt
+            runHistoryId = id
+            // Once begun it completes: a cancel meanwhile deletes the entry after it is written.
+            val kept = withContext(NonCancellable) {
+                graph.beginHistoryEntry(id, startTarget?.packageName, runHistoryTicket, recordedAudio, file)
+            }
+            if (!kept) runHistoryId = null
+            if (!currentCoroutineContext().isActive) {
+                runHistoryId = null
+                graph.deleteHistoryEntry(id)
+                currentCoroutineContext().ensureActive()
+            }
+        }
 
         when (outcome) {
             is AudioCapture.Outcome.Discarded -> {
@@ -1451,7 +1577,7 @@ class DictationController(
                 if (command) prepared?.drop()
                 // Kept for "Try again" should its recognition fail; a command is said again instead.
                 if (!command) runAudio = outcome.audio
-                return recognize(engine, options, outcome, chunked, prepared, command, estimateKey, appLabels)
+                return recognize(engine, options, outcome, chunked, prepared, command, estimateKey, appLabels, serial, runStages)
             }
         }
     }
@@ -1468,12 +1594,14 @@ class DictationController(
         estimateKey: String,
         appLabels: () -> List<String>,
         limit: RunLimit,
+        serial: Int,
+        runStages: TranscribeStages,
     ): Transcript? {
         runAudio = audio
         trace?.kept = "recognized again from the kept recording, ${ms(audio.durationMs)}"
         limit.recordingEnded(graph.settings.value.capture.afterRecordingMs(audio.durationMs))
         val captured = AudioCapture.Outcome.Captured(audio, StopReason.MANUAL, tail = null, chunks = 0)
-        return recognize(engine, options, captured, chunked = null, prepared = null, command = false, estimateKey, appLabels)
+        return recognize(engine, options, captured, chunked = null, prepared = null, command = false, estimateKey, appLabels, serial, runStages)
     }
 
     /**
@@ -1490,6 +1618,8 @@ class DictationController(
         command: Boolean,
         estimateKey: String,
         appLabels: () -> List<String>,
+        serial: Int,
+        runStages: TranscribeStages,
     ): Transcript? {
         val ready = prepared.takeUnless { command }
         // Chunks only count for a dictation that made some.
@@ -1524,6 +1654,8 @@ class DictationController(
         val uploadTo = AtomicLong(0)
         val serverOptions = if (!server) options else options.copy(
             onUpload = { sent, total ->
+                // From OkHttp's thread: the stage changes atomically, and only while this run waits.
+                TranscribeStages.afterUpload(sent, total)?.let { enterStage(it, serial, runStages, onPhone = false) }
                 uploadFrom.compareAndSet(0, SystemClock.elapsedRealtime())
                 if (total > 0) wait.report(WaitProgress.Step.UPLOAD, sent.toFloat() / total)
                 if (total in 1..sent) {
@@ -1536,21 +1668,46 @@ class DictationController(
         if (chunks != null && pendingMs > 0) {
             chunks.onChunkDone = { left -> wait.report(WaitProgress.Step.RECOGNIZE, 1f - left.toFloat() / pendingMs, upTo = 1f) }
         }
-        _state.value = DictationState.Transcribing(wait)
+        // A model not in memory yet is loaded first, as its own stage. The bubble waits from the
+        // first moment, so a cancel meanwhile sees it transcribing and keeps the recording
+        // ([CancelledRun]), and the loading stage shows while the model loads.
+        showWorking(serial, runStages, wait)
+        if (!server && coldModel && ready == null) {
+            enterStage(TranscribeStage.PHONE_LOADING_MODEL, serial, runStages, onPhone = true)
+            engine.warmUp()
+        }
+        enterStage(if (server) TranscribeStage.SENDING else TranscribeStage.PHONE_TRANSCRIBING, serial, runStages, onPhone = if (server) false else true)
         trace?.transcribingStarts()
         trace?.connection = connectionWarmUp?.describe()
         val startedAt = SystemClock.elapsedRealtime()
         var passes = 1
         // The text prepared on the phone that stood in, and the engine that prepared it.
         var tookOver: Pair<ReadyFallback.Outcome.Local, EngineConfig>? = null
-        val result = when {
-            chunks != null -> chunks.finish(outcome.tail, outcome.audio).also { trace?.chunks = chunks.chunkCount }
-            command -> recognizeCommand(engine, outcome.audio, options, appLabels).also { passes = it.passes }.result
-            ready != null -> when (val race = raceWithPrepared(engine, serverOptions, outcome, ready, uploadMs + recognizeMs)) {
-                is ReadyFallback.Outcome.Server -> race.result
-                is ReadyFallback.Outcome.Local -> Result.success(race.transcript).also { tookOver = race to ready.config }
+        val result = coroutineScope {
+            // An Amber server is asked how its model is doing while its answer is awaited
+            // ([ServerModelWatch]) - once the recording is out, and only for as long as the
+            // request runs: cancelled with it, whatever it changes nothing of the outcome.
+            val watch = if (server && !command) {
+                val apiRoot = runRouting?.engine?.baseUrl?.let(OpenAiCompatibleEngine::apiRoot)
+                if (apiRoot == null) null else launch {
+                    ServerModelWatch(graph.httpTransport).watch(apiRoot) { model ->
+                        if (uploadTo.get() > 0) enterStage(TranscribeStages.whileWaiting(model), serial, runStages, onPhone = false)
+                    }
+                }
+            } else null
+            try {
+                when {
+                    chunks != null -> chunks.finish(outcome.tail, outcome.audio).also { trace?.chunks = chunks.chunkCount }
+                    command -> recognizeCommand(engine, outcome.audio, options, appLabels).also { passes = it.passes }.result
+                    ready != null -> when (val race = raceWithPrepared(engine, serverOptions, outcome, ready, uploadMs + recognizeMs)) {
+                        is ReadyFallback.Outcome.Server -> race.result
+                        is ReadyFallback.Outcome.Local -> Result.success(race.transcript).also { tookOver = race to ready.config }
+                    }
+                    else -> engine.transcribe(outcome.audio, serverOptions)
+                }
+            } finally {
+                watch?.cancel()
             }
-            else -> engine.transcribe(outcome.audio, serverOptions)
         }
         trace?.transcribingEnds()
         trace?.upload = result.getOrNull()?.upload?.summary()
@@ -1576,27 +1733,38 @@ class DictationController(
         // No signal, a timeout, a server down, a model on the phone that gave up: the
         // recording is still here, so another engine can take it instead of the dictation
         // being lost - not the one prepared alongside, whose text did not come.
-        val failed = (result.exceptionOrNull() as? SttFailure)?.problem
+        val failure = result.exceptionOrNull() as? SttFailure
+        val failed = failure?.problem
+        val settings = graph.settings.value
+        val primary = runRouting?.engine
+        // Left out before any was tried ([FallbackBlock.NotDownloaded], [FallbackBlock.TooBigForMemory]).
+        val notReady = ArrayList<EngineConfig>()
+        val tooBig = ArrayList<EngineConfig>()
         val fallbacks = fallbacksFor(skip = ready?.config?.id)
-            .let { all -> if (onPhone) all.filter(graph::modelReady) else all }
-            .let { all -> if (onPhone) fittingAfter(failed, all) else all }
-        val recoverable = Fallback.recoverable(
-            result.exceptionOrNull(),
-            engine.capabilities.trustLevel,
-            graph.settings.value.fallback.mode,
-            fallbacks,
-        )
+            .let { all -> if (onPhone) all.filter { graph.modelReady(it).also { ready -> if (!ready) notReady += it } } else all }
+            .let { all -> if (onPhone) fittingAfter(failed, all).also { fitting -> tooBig.addAll(all.filter { it !in fitting }) } else all }
+        val recoverable = Fallback.recoverable(failure, engine.capabilities.trustLevel, settings.fallback.mode, fallbacks)
+        // Why nothing steps in, when nothing does - said with the error ([failRecognition]),
+        // kept in Diagnostics and the log: the fallback off, no model on the phone that could,
+        // the one picked gone, the one prepared alongside failed.
+        var block: FallbackBlock? = null
+        if (failure != null && primary != null) {
+            block = FallbackBlock.noneLeft(
+                settings, primary, failure, ::trustOf, notReady, tooBig,
+                preparedFailure?.let { problem -> ready?.config?.let { it to problem.problem } },
+            )
+        }
         // Kept for "Try again" before another model loads, not after: a fallback that fails
         // in a way no catch sees still leaves it - and with the history on, the run's file
         // stays on disk for Home should Android end sayEmber meanwhile.
         // Once the fallback's words are safe, [wordsKept] lets it go again.
         val keptEarly = recoverable?.let { keepForRetry(it.problem) } == true
         val recovered = recoverable
-            ?.let { recognizeElsewhere(outcome.audio, it, engine.capabilities.trustLevel, fallbacks) }
+            ?.let { recognizeElsewhere(outcome.audio, it, engine.capabilities.trustLevel, fallbacks, serial, runStages) { block = it } }
             ?.also { if (keptEarly) trace?.kept = null }
             ?.let { Result.success(it) } ?: result
         return recovered.getOrElse { error ->
-            failRecognition(error, details = listOf("recognition failed: ${technicalOf(error)}"))
+            failRecognition(error, details = listOf("recognition failed: ${technicalOf(error)}"), serial = serial, runStages = runStages, block = block)
             null
         }
     }
@@ -1608,7 +1776,13 @@ class DictationController(
      * first is made ([KeptDictation.toastSaysTryAgain]). A missing language pack's toast over
      * another app names its way out instead: sayEmber, where Home gets it.
      */
-    private fun failRecognition(error: Throwable, details: List<String>) {
+    private fun failRecognition(
+        error: Throwable,
+        details: List<String>,
+        serial: Int,
+        runStages: TranscribeStages,
+        block: FallbackBlock? = null,
+    ) {
         // Not a problem Amber knows (null): nothing says another go would help.
         val problem = (error as? SttFailure)?.problem
         val brief: Words? = when {
@@ -1623,7 +1797,27 @@ class DictationController(
         // where Home can ask Android about the pack and keep the way to it (Android 13 and up).
         val namesHome = targetApp() != context.packageName && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
         val wayOut: Words? = say(R.string.toast_get_language_pack).takeIf { remedyOf(error) == SttFailure.Remedy.INSTALL_LANGUAGE && namesHome }
-        fail(failureOf(error), remedy = remedyOf(error), brief = brief ?: wayOut ?: failureOf(error), details = details)
+        // Structured only: the type, the HTTP status, the stages - never the message, which may quote a server's body.
+        graph.logUpload.log(
+            "failure", "run" to serial, "engine" to runEngineId, "problem" to problem?.let { it::class.simpleName }, "http" to (error as? SttFailure)?.statusCode,
+            "block" to block?.line(), "stages" to runStages.line(),
+        )
+        graph.logUpload.flush()
+        if (block == null) {
+            fail(failureOf(error), remedy = remedyOf(error), brief = brief ?: wayOut ?: failureOf(error), details = details)
+            return
+        }
+        // With no other engine to step in: why, and the way out - said with the error on the screen, in the toast
+        // over the app in front, kept in Diagnostics.
+        trace?.fallbackBlock = block
+        val plain = brief ?: wayOut ?: failureOf(error)
+        fail(
+            { it -> Texts.failure(it, error) + "\n" + Texts.fallbackNote(it, block) },
+            remedy = remedyOf(error),
+            brief = { it -> plain(it).trimEnd('.') + ". " + Texts.fallbackToast(it, block) },
+            recordAs = Texts.failure(english, error) + " " + Texts.fallbackNote(english, block),
+            details = details + listOf("no fallback: ${block.line()}"),
+        )
     }
 
     /**
@@ -1632,6 +1826,8 @@ class DictationController(
      */
     private fun keepUnheardForRetry(audio: PcmAudio?): Boolean {
         if (_mode.value != RunMode.DICTATION || audio == null || !kept.keepUnheard(audio)) return false
+        keptHistoryId = runHistoryId
+        keptHistoryTicket = runHistoryTicket
         trace?.kept = "recording kept for Try again, ${ms(audio.durationMs)}, no speech heard"
         Log.i(TAG, "recording kept for Try again (${audio.durationMs} ms, no speech heard)")
         scope.launch {
@@ -1650,6 +1846,8 @@ class DictationController(
         if (_mode.value != RunMode.DICTATION) return false
         val audio = runAudio ?: return false
         if (!kept.keepRecording(audio, why)) return false
+        keptHistoryId = runHistoryId
+        keptHistoryTicket = runHistoryTicket
         trace?.kept = "recording kept for Try again, ${ms(audio.durationMs)}"
         Log.i(TAG, "recording kept for Try again (${audio.durationMs} ms)")
         scope.launch {
@@ -1684,6 +1882,8 @@ class DictationController(
                 return@launch
             }
             Log.i(TAG, "a recording left by an earlier process was recovered (${audio.durationMs} ms)")
+            keptHistoryId = null
+            keptHistoryTicket = 0
             launch {
                 delay(kept.keepMs)
                 kept.expire()
@@ -1735,14 +1935,158 @@ class DictationController(
         }
         resetRunState(routed?.id)
         retryForHistory = forHistory
+        // A failed dictation's entry in the history is the one its words go to now.
+        runHistoryId = keptHistoryId
+        runHistoryTicket = keptHistoryTicket
+        // It was saved by the earlier run: a cancel leaves it there.
+        runHistoryAdopted = runHistoryId != null
         _mode.value = RunMode.DICTATION
         handover.cancel()
         trace = RunTrace("TRY_AGAIN")
         graph.dictationStarting(routed)
         val token = runStop.begin()
-        _state.value = DictationState.Transcribing()
+        // Where the wait begins, said from the first moment: connecting, or the phone's model.
+        val runStages = stages
+        routed?.let { beginStages(it, runSerial, runStages) }
+        _state.value = working(runStages = runStages)
         job = scope.launch { run(TriggerSource.BUBBLE, token, retry = audio) }
         return true
+    }
+
+    /**
+     * Transcribes a kept history entry again, with the speech recognition [engineId] the user
+     * chose: on its own, not as a dictation - no microphone, no field, and no kept recording
+     * touched. The new words replace the entry's text ([app.amethyst.data.HistoryStore.finishEntry]);
+     * a failure leaves words already there. False while a run is going or the engine is gone.
+     */
+    fun transcribeAgain(entryId: Long, engineId: String): Boolean {
+        if (isRunning) return false
+        val config = graph.settings.value.engines.firstOrNull { it.id == engineId } ?: return false
+        resetRunState(config.id)
+        retranscribing = true
+        runHistoryId = entryId
+        runHistoryTicket = graph.history.ticket()
+        // No field and no old target: the cleanup (if any) uses Amber's own or the one for every app.
+        startTarget = null
+        startNode = null
+        startApp = null
+        runInAmber = true
+        runPackage = null
+        _mode.value = RunMode.DICTATION
+        handover.cancel()
+        trace = RunTrace("TRANSCRIBE_AGAIN")
+        graph.dictationStarting(config)
+        runStop.begin()
+        val runStages = stages
+        beginStages(config, runSerial, runStages)
+        _state.value = working(runStages = runStages)
+        job = scope.launch { retranscribe(entryId, config) }
+        return true
+    }
+
+    /** One history entry's recording recognized again with [config]; its words replace the entry's text. */
+    private suspend fun retranscribe(entryId: Long, config: EngineConfig) {
+        val settings = graph.settings.value
+        val serial = runSerial
+        val runStages = stages
+        val limit = RunLimit(settings.capture.effectiveTotalTimeoutMs(), recordingPause, SystemClock::elapsedRealtime).also { runLimit = it }
+        val wait = WaitProgress(SystemClock::elapsedRealtime).also { this.wait = wait }
+        try {
+            val audio = withContext(Dispatchers.IO) { graph.history.openAudio(entryId) }
+            if (audio == null) {
+                runHistoryId = null
+                _state.value = DictationState.Idle
+                graph.messages.show(R.string.history_audio_gone)
+                return
+            }
+            limit.recordingEnded(settings.capture.afterRecordingMs(audio.durationMs))
+            val engine = graph.engineFactory.create(config).getOrElse { error ->
+                fail(failureOf(error), remedy = remedyOf(error), details = listOf("engine ${config.id} could not be set up: ${technicalOf(error)}"))
+                return
+            }
+            try {
+                val options = TranscribeOptions(languageTag = LanguageList.forDictation(config), vocabularyHint = settings.words.hint())
+                val caps = engine.capabilities
+                val server = engine is OpenAiCompatibleEngine
+                val cold = !server && localModelWarm(config) == false
+                // The whole recording at this model's rate may need longer than the server's
+                // usual limit allows ([RunLimit.fallbackNeeds]).
+                if (!server) limit.fallbackNeeds(CaptureSettings.fallbackMs(audio.durationMs, caps.typicalRate))
+                val uploadTo = AtomicLong(0)
+                val serverOptions = if (!server) options else options.copy(
+                    onUpload = { sent, total ->
+                        // From OkHttp's thread: the stage changes atomically, and only while this run waits.
+                        TranscribeStages.afterUpload(sent, total)?.let { enterStage(it, serial, runStages, onPhone = false) }
+                        if (total in 1..sent) uploadTo.compareAndSet(0, SystemClock.elapsedRealtime())
+                    },
+                )
+                wait.plan(WaitProgress.Step.RECOGNIZE to graph.recognitionEstimate.expectedMs("${config.id}/${config.modelId}", audio.durationMs, caps.typicalRate, caps.overheadMs))
+                if (cold) {
+                    enterStage(TranscribeStage.PHONE_LOADING_MODEL, serial, runStages, onPhone = true)
+                    engine.warmUp()
+                }
+                enterStage(if (server) TranscribeStage.SENDING else TranscribeStage.PHONE_TRANSCRIBING, serial, runStages, onPhone = if (server) false else true)
+                showWorking(serial, runStages, wait)
+                val result = coroutineScope {
+                    val watch = if (server) {
+                        val apiRoot = config.baseUrl?.let(OpenAiCompatibleEngine::apiRoot)
+                        if (apiRoot == null) null else launch {
+                            ServerModelWatch(graph.httpTransport).watch(apiRoot) { model ->
+                                if (uploadTo.get() > 0) enterStage(TranscribeStages.whileWaiting(model), serial, runStages, onPhone = false)
+                            }
+                        }
+                    } else null
+                    try {
+                        withPausableTimeout(limit) { engine.transcribe(audio, serverOptions) }
+                    } finally {
+                        watch?.cancel()
+                    }
+                }
+                if (result == null) {
+                    fail(say(R.string.dictation_timed_out), config.id, details = listOf("stopped: the run's time limit ran out"))
+                    return
+                }
+                if (caps.trustLevel == TrustLevel.ON_DEVICE) {
+                    (result.exceptionOrNull() as? SttFailure)?.let { releaseFailedModel(config, it) }
+                    countModel(config, result)
+                }
+                val transcript = result.getOrElse { error ->
+                    fail(failureOf(error), remedy = remedyOf(error), details = listOf("recognition failed: ${technicalOf(error)}"))
+                    return
+                }
+                val cleaned = cleanUp(transcript, serial, runStages)
+                val words = normalized(cleaned, settings, config.id)
+                if (words.isBlank()) {
+                    fail(said(Problem.NothingRecognized), config.id)
+                    return
+                }
+                val id = runHistoryId
+                runHistoryId = null
+                if (id != null) graph.finishHistoryEntry(id, words, cleaned.cleanupMiss, false, runHistoryTicket, null)
+                if (runSerial == serial) _state.value = DictationState.Idle
+            } finally {
+                runCatching { engine.close() }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            if (DebugLog.enabled) Log.e(TAG, "transcribing again failed", e) else Log.e(TAG, "transcribing again failed: ${e::class.java.name}")
+            fail(
+                say(R.string.toast_unexpected),
+                config.id,
+                recordAs = english.getString(R.string.dictation_unexpected, e.message ?: e::class.simpleName.orEmpty()),
+                logAs = english.getString(R.string.dictation_unexpected, e::class.java.name),
+                details = listOf("unexpected ${e::class.java.name}"),
+            )
+        } finally {
+            if (runHistoryId == entryId) runHistoryId = null
+            if (runSerial == serial) {
+                endStages(serial, runStages)
+                retranscribing = false
+                if (_state.value is DictationState.Transcribing) _state.value = DictationState.Idle
+            }
+            graph.scheduleModelRelease()
+        }
     }
 
     /**
@@ -1787,7 +2131,7 @@ class DictationController(
 
     /** Whether a model on the phone is in memory already; null for an engine elsewhere. */
     private fun localModelWarm(config: EngineConfig): Boolean? = when (config.kind) {
-        EngineKind.LOCAL_SHERPA -> graph.sherpaRuntime.isLoaded(graph.parakeetModels.dir.path)
+        EngineKind.LOCAL_SHERPA -> ParakeetModels.byId(config.modelId)?.let { graph.sherpaRuntime.isLoaded(graph.parakeetModels.dirOf(it).path) } ?: false
         EngineKind.WHISPER_CPP -> graph.whisperRuntime.isLoaded(graph.whisperModels.fileFor(config.modelId ?: WhisperModels.default.id).path)
         else -> null
     }
@@ -1807,6 +2151,7 @@ class DictationController(
         val stoppedAt = SystemClock.elapsedRealtime()
         val localDoneAt = AtomicLong(0)
         val localOk = AtomicBoolean(false)
+        val localFailure = AtomicReference<SttFailure?>(null)
         // In the prepared work's scope: once the server's answer stands, the run goes on without
         // waiting for a recognition on the phone that cannot be aborted.
         val local = ready.work.async {
@@ -1826,6 +2171,7 @@ class DictationController(
             }.also {
                 localOk.set(it.isSuccess)
                 localDoneAt.set(SystemClock.elapsedRealtime())
+                localFailure.set(it.exceptionOrNull() as? SttFailure)
             }
         }
         val deadlineMs = ReadyFallback.deadlineMs(expectedServerMs)
@@ -1852,6 +2198,7 @@ class DictationController(
             trace?.prepared = "prepared on the phone with ${ready.config.displayName}, ${ready.chunks.chunkCount} chunks, $readyAfter; $who"
             return outcome
         } finally {
+            preparedFailure = localFailure.get()
             ready.drop()
         }
     }
@@ -2048,21 +2395,48 @@ class DictationController(
      * original error then stands. A model on the phone that fails here as well is let go of
      * before the next one loads.
      */
-    private suspend fun recognizeElsewhere(audio: PcmAudio, cause: SttFailure, serverTrust: TrustLevel, candidates: List<EngineConfig>): Transcript? {
+    private suspend fun recognizeElsewhere(
+        audio: PcmAudio,
+        cause: SttFailure,
+        serverTrust: TrustLevel,
+        candidates: List<EngineConfig>,
+        serial: Int,
+        runStages: TranscribeStages,
+        blocked: (FallbackBlock) -> Unit = {},
+    ): Transcript? {
         val settings = graph.settings.value
         val primary = runRouting?.engine ?: return null
+        // Said at once: the engine that had the recording is done, another is about to take it.
+        enterStage(TranscribeStage.FALLING_BACK, serial, runStages)
+        graph.logUpload.log(
+            "fallback_start", "run" to serial, "from" to primary.id, "problem" to cause.problem::class.simpleName, "http" to cause.statusCode, "candidates" to candidates.map { it.id },
+        )
+        // What kept each one from taking over, for the error should none ([FallbackBlock.deepest]).
+        val left = ArrayList<FallbackBlock>()
         for (config in candidates) {
-            val other = graph.engineFactory.create(config).getOrNull() ?: continue
+            val other = graph.engineFactory.create(config).getOrNull()
+            if (other == null) {
+                Log.i(TAG, "fallback ${config.id}: its model is not ready on the phone")
+                left += FallbackBlock.NotDownloaded(config)
+                continue
+            }
             val unavailable = if (cause.localModelFailed) "model on the phone failed" else "server unavailable"
             Log.i(TAG, "$unavailable (${Anonymize.line(cause.technical).take(80)}) - recognizing with ${config.id}")
-            // The rest of the ring is this engine's recognition and the cleanup after it.
+            // The rest of the ring is this engine's recognition and the cleanup after it, and
+            // the run may take as long as that is at this engine's rate ([RunLimit.fallbackNeeds]).
             val caps = other.capabilities
-            val load = if (localModelWarm(config) == false) MODEL_LOAD_MS else 0L
+            val cold = localModelWarm(config) == false
+            runLimit?.fallbackNeeds(CaptureSettings.fallbackMs(audio.durationMs, caps.typicalRate))
+            val load = if (cold) MODEL_LOAD_MS else 0L
             val recognizeMs = graph.recognitionEstimate.expectedMs("${config.id}/${config.modelId}", audio.durationMs, caps.typicalRate, caps.overheadMs + load)
             val cleanupMs = expectedCleanupMs(settings, (audio.durationMs * CHARS_PER_AUDIO_MS).toLong(), fellBackFrom = primary.id)
             val wait = wait ?: WaitProgress(SystemClock::elapsedRealtime).also { wait = it }
             wait.plan(*listOfNotNull(WaitProgress.Step.RECOGNIZE to recognizeMs, cleanupMs?.let { WaitProgress.Step.CLEANUP to it }).toTypedArray())
-            _state.value = DictationState.Transcribing(wait)
+            enterStage(if (cold) TranscribeStage.PHONE_LOADING_MODEL else TranscribeStage.PHONE_TRANSCRIBING, serial, runStages, onPhone = workOnPhone(config))
+            showWorking(serial, runStages, wait)
+            // A model not in memory yet is loaded first, as its own stage.
+            if (cold) other.warmUp()
+            if (cold) enterStage(TranscribeStage.PHONE_TRANSCRIBING, serial, runStages, onPhone = workOnPhone(config))
             val result = try {
                 other.transcribe(audio, TranscribeOptions(languageTag = LanguageList.forDictation(config), vocabularyHint = settings.words.hint()))
             } finally {
@@ -2070,6 +2444,12 @@ class DictationController(
             }
             (result.exceptionOrNull() as? SttFailure)?.let { releaseFailedModel(config, it) }
             countModel(config, result)
+            result.exceptionOrNull()?.let { error ->
+                val failure = error as? SttFailure
+                val problem = failure?.problem ?: if (workOnPhone(config) == true) Problem.LocalModelFailed else Problem.AnswerUnreadable(config.displayName)
+                graph.logUpload.log("fallback_failed", "run" to serial, "engine" to config.id, "problem" to problem::class.simpleName, "http" to failure?.statusCode)
+                left += FallbackBlock.Failed(config, problem)
+            }
             result.getOrNull()?.let { transcript ->
                 // A read timeout or a 5xx came after the upload: the recording may be the
                 // first server's too - and the label says so, as it says the fallback's own.
@@ -2087,6 +2467,9 @@ class DictationController(
                 return transcript.copy(trustLevel = trust)
             }
         }
+        val why = FallbackBlock.deepest(left) ?: return null
+        trace?.fallbackBlock = why
+        blocked(why)
         return null
     }
 
@@ -2096,7 +2479,9 @@ class DictationController(
      * implausible answer the transcript is kept as recognized, and the diagnostics say why.
      * The bubble stays on "working" meanwhile.
      */
-    private suspend fun cleanUp(transcript: Transcript): Transcript = try {
+    private suspend fun cleanUp(transcript: Transcript, serial: Int, runStages: TranscribeStages): Transcript = try {
+        // The words are there; what is left is the cleanup, if one runs.
+        enterStage(TranscribeStage.CLEANING_UP, serial, runStages, onPhone = null)
         cleanUpOrThrow(transcript)
     } catch (e: CancellationException) {
         throw e
@@ -2372,6 +2757,8 @@ class DictationController(
         if (!result.nothingLeft) return transcript.copy(text = result.text)
         Log.i(TAG, "scratched: nothing left to insert")
         toast(R.string.dictation_scratched)
+        // Scratched away to nothing: no entry in the history, nor its recording.
+        deleteRunHistory()
         _state.value = DictationState.Idle
         return null
     }
@@ -2495,7 +2882,21 @@ class DictationController(
         loudness?.summary()?.let { Log.i(TAG, "bubble level: $it") }
         recordStat(finalTranscript, insertion.targetPackage, settings)
         graph.dictatedInto(startTarget?.packageName ?: insertion.targetPackage)
-        graph.keepInHistory(cleaned, startTarget?.packageName ?: insertion.targetPackage, finalTranscript.cleanupMiss)
+        val historyId = runHistoryId
+        val app = startTarget?.packageName ?: insertion.targetPackage
+        withContext(NonCancellable) {
+            if (historyId != null) {
+                runHistoryId = null
+                val updated = graph.finishHistoryEntry(historyId, cleaned, finalTranscript.cleanupMiss, false, runHistoryTicket, app)
+                // A Try again whose entry was removed meanwhile (a cancel): its words still belong
+                // in the history, with the ticket that refuses them after "Delete all" or secure mode.
+                if (!updated) graph.addHistoryText(cleaned, app, finalTranscript.cleanupMiss, runHistoryTicket)
+            } else {
+                // A recording without an entry (history off when it ended, or a recovered one):
+                // the words are kept now as a dictation's are.
+                graph.addHistoryText(cleaned, app, finalTranscript.cleanupMiss, graph.history.ticket())
+            }
+        }
 
         val done = DictationState.Done(
             transcript = finalTranscript,
@@ -2557,7 +2958,11 @@ class DictationController(
             runWords = null
             runAudio = null
         }
-        if (_mode.value == RunMode.DICTATION) kept.textRecognized()
+        if (_mode.value == RunMode.DICTATION) {
+            kept.textRecognized()
+            // The kept recording's entry is updated by these words now; a later Try again is another.
+            keptHistoryId = null
+        }
     }
 
     /**
@@ -2627,6 +3032,69 @@ class DictationController(
         _state.update { if (it is DictationState.Listening) transform(it) else it }
     }
 
+    /** The bubble's "working" state with [runStages]' stage on show and the ring's progress. */
+    private fun working(progress: WaitProgress? = wait, runStages: TranscribeStages = stages): DictationState.Transcribing =
+        DictationState.Transcribing(progress, runStages.stage ?: TranscribeStage.CONNECTING, runStages.onPhone)
+
+    /**
+     * This run's "working" state with the ring's progress, only while this run is the one waiting
+     * on show: after a cancel or a newer run it changes nothing.
+     */
+    private fun showWorking(serial: Int, runStages: TranscribeStages, progress: WaitProgress? = wait) {
+        _state.update { state ->
+            if (runSerial == serial && (state is DictationState.Listening || state is DictationState.Transcribing)) {
+                working(progress, runStages)
+            } else {
+                state
+            }
+        }
+    }
+
+    /**
+     * A stage of the wait begins ([TranscribeStage]): on show at once - atomically, and only
+     * while [serial] still waits - and the one before it goes to the log with how long it took.
+     * From the upload's thread and the poller's as well as the run's own; the run's [runStages]
+     * and [serial] are passed in, so a run that ends late touches no newer one.
+     */
+    private fun enterStage(stage: TranscribeStage, serial: Int, runStages: TranscribeStages, onPhone: Boolean? = runStages.onPhone) {
+        // The same stage again is no change: nothing to log, the caption stands.
+        if (runStages.stage != stage || runStages.onPhone != onPhone) runStages.enter(stage, onPhone)?.let { logStage(serial, it) }
+        _state.update { if (runSerial == serial && it is DictationState.Transcribing) it.copy(stage = stage, onPhone = onPhone) else it }
+    }
+
+    /** The wait is over: the last stage goes to the log too, with its duration. */
+    private fun endStages(serial: Int, runStages: TranscribeStages) {
+        runStages.end()?.let { logStage(serial, it) }
+    }
+
+    private fun logStage(run: Int, finished: TranscribeStages.Finished) {
+        graph.logUpload.log(
+            "stage", "run" to run, "stage" to finished.stage.name, "on" to finished.onPhone?.let { if (it) "phone" else "server" }, "ms" to finished.ms,
+        )
+    }
+
+    /**
+     * The first stage of a wait on [config]'s engine: connecting for a server; for a model on the
+     * phone, loading it when it is not in memory yet, recognizing otherwise. Android's own
+     * recognizer listens by itself, so by the time it waits only the cleanup is left.
+     */
+    private fun firstStage(config: EngineConfig): TranscribeStage = when (config.kind) {
+        EngineKind.OPENAI_COMPATIBLE -> TranscribeStage.CONNECTING
+        EngineKind.ANDROID_ON_DEVICE, EngineKind.ELEVENLABS_REALTIME -> TranscribeStage.CLEANING_UP
+        else -> if (localModelWarm(config) == false) TranscribeStage.PHONE_LOADING_MODEL else TranscribeStage.PHONE_TRANSCRIBING
+    }
+
+    /** Whether [config]'s work is done on the phone: true for a model on it, false for a server, null for Android's own recognizer (it depends on the phone). */
+    private fun workOnPhone(config: EngineConfig): Boolean? = when (config.kind) {
+        EngineKind.LOCAL_SHERPA, EngineKind.WHISPER_CPP -> true
+        EngineKind.OPENAI_COMPATIBLE -> false
+        else -> null
+    }
+
+    /** The stage the wait begins with for [config], on show before anything else happens. */
+    private fun beginStages(config: EngineConfig, serial: Int, runStages: TranscribeStages) =
+        enterStage(firstStage(config), serial, runStages, workOnPhone(config))
+
     /** A short note over whatever app is open, from the quick menu's actions. */
     private fun toast(message: Int) = graph.messages.show(message)
 
@@ -2665,6 +3133,22 @@ class DictationController(
         val logged = recordAs ?: words(english)
         // A message may quote a server's answer or what was heard: logcat gets it without.
         Log.w(TAG, "dictation failed: ${Anonymize.line(logAs, listOf(text))}")
+        // This run's history entry gets what came: the words that did not go in, or the
+        // message why there are none. A password field's words never go in (deleted instead).
+        val historyEntry = runHistoryId
+        if (historyEntry != null) {
+            runHistoryId = null
+            if (!history) {
+                graph.deleteHistoryEntry(historyEntry)
+            } else if (text.isNotBlank()) {
+                graph.finishHistoryEntrySoon(historyEntry, text, null, false, runHistoryTicket, startTarget?.packageName)
+            } else {
+                graph.finishHistoryEntrySoon(historyEntry, message, null, true, runHistoryTicket, startTarget?.packageName)
+            }
+        } else if (history && text.isNotBlank() && !retranscribing && _mode.value != RunMode.COMMAND) {
+            // Words that did not go in and had no entry yet (a recovered recording): kept now.
+            graph.addHistoryTextSoon(text, startTarget?.packageName)
+        }
         if (record) {
             val command = _mode.value == RunMode.COMMAND
             if (command) {
@@ -2676,8 +3160,6 @@ class DictationController(
                 graph.memory.log.recordFailure(logged, engineId ?: runEngineId, trace?.summary(namesApps = graph.memory.log.namesApps), command = true, details = steps.lines, appLabels = runAppLabels())
             } else {
                 graph.memory.log.recordFailure(logged, engineId, trace?.summary(namesApps = graph.memory.log.namesApps), text = text, appLabels = runAppLabels())
-                // Words that did not go in are a dictation too: the history keeps them.
-                if (history && text.isNotBlank()) graph.keepInHistory(text, startTarget?.packageName)
                 if (text.isNotBlank()) wordsKept()
             }
         }

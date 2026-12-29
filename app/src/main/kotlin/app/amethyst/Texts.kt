@@ -14,13 +14,15 @@ import app.amethyst.core.engine.ConfigIssue
 import app.amethyst.core.engine.DownloadNotice
 import app.amethyst.core.engine.EnginePreset
 import app.amethyst.core.engine.EnginePresets
+import app.amethyst.core.engine.FallbackBlock
 import app.amethyst.core.engine.FallbackNotice
 import app.amethyst.core.engine.FileProblem
 import app.amethyst.core.engine.HttpReason
 import app.amethyst.core.engine.ModelDownload
 import app.amethyst.core.engine.Problem
 import app.amethyst.core.engine.SttFailure
-import app.amethyst.core.engine.sherpa.ParakeetModel
+import app.amethyst.core.engine.TranscribeStage
+import app.amethyst.core.engine.sherpa.ParakeetModels
 import app.amethyst.core.engine.whisper.WhisperModels
 import app.amethyst.core.onboarding.AmberVariant
 import app.amethyst.core.onboarding.EngineName
@@ -434,6 +436,53 @@ object Texts {
         }
     }
 
+    /** What is going on while a dictation waits for its text ([TranscribeStage]): the bubble's caption and Home's line. */
+    fun stage(context: Context, stage: TranscribeStage): String = context.getString(
+        when (stage) {
+            TranscribeStage.CONNECTING -> R.string.stage_connecting
+            TranscribeStage.SENDING -> R.string.stage_sending
+            TranscribeStage.SERVER_LOADING_MODEL -> R.string.stage_server_loading_model
+            TranscribeStage.SERVER_TRANSCRIBING -> R.string.stage_server_transcribing
+            TranscribeStage.FALLING_BACK -> R.string.stage_falling_back
+            TranscribeStage.PHONE_LOADING_MODEL -> R.string.stage_phone_loading_model
+            TranscribeStage.PHONE_TRANSCRIBING -> R.string.stage_phone_transcribing
+            TranscribeStage.CLEANING_UP -> R.string.stage_cleaning_up
+        },
+    )
+
+    /**
+     * Why no other speech recognition stepped in when the first one failed ([FallbackBlock]):
+     * the way out first, in a toast's length - the reason in full goes to the screen and to
+     * Diagnostics ([fallbackNote]).
+     */
+    fun fallbackToast(context: Context, block: FallbackBlock): String = with(context) {
+        when (block) {
+            FallbackBlock.Off -> getString(R.string.fallback_block_off)
+            FallbackBlock.NoPhoneModel -> getString(R.string.fallback_block_no_phone_model)
+            is FallbackBlock.PickedRemoved -> getString(R.string.fallback_block_picked_removed)
+            is FallbackBlock.PickedLessPrivate -> getString(R.string.fallback_block_less_private, engineShortName(this, block.engine))
+            is FallbackBlock.NotDownloaded -> getString(R.string.fallback_block_not_downloaded, engineShortName(this, block.engine))
+            is FallbackBlock.TooBigForMemory -> getString(R.string.fallback_block_too_big, engineShortName(this, block.engine))
+            is FallbackBlock.PreparedFailed -> getString(R.string.fallback_block_failed, engineShortName(this, block.engine), problem(this, block.problem))
+            is FallbackBlock.Failed -> getString(R.string.fallback_block_failed, engineShortName(this, block.engine), problem(this, block.problem))
+        }
+    }
+
+    /** The same for the message on Amber's screen: why nothing stepped in, and what to do. */
+    fun fallbackNote(context: Context, block: FallbackBlock): String = with(context) {
+        when (block) {
+            FallbackBlock.Off -> getString(R.string.fallback_block_off_note)
+            FallbackBlock.NoPhoneModel -> getString(R.string.fallback_block_no_phone_model_note)
+            is FallbackBlock.PickedRemoved -> getString(R.string.fallback_block_picked_removed_note)
+            is FallbackBlock.PickedLessPrivate -> getString(R.string.fallback_block_less_private_note, engineShortName(this, block.engine))
+            is FallbackBlock.NotDownloaded -> getString(R.string.fallback_block_not_downloaded_note, engineShortName(this, block.engine))
+            is FallbackBlock.TooBigForMemory -> getString(R.string.fallback_block_too_big, engineShortName(this, block.engine))
+            // What failed and how is the whole of it; the toast says no less.
+            is FallbackBlock.PreparedFailed -> fallbackToast(this, block)
+            is FallbackBlock.Failed -> fallbackToast(this, block)
+        }
+    }
+
     /**
      * A speech recognition in a list that says where it runs beside it ([RecognitionRows.name]):
      * "Parakeet", "Tinfoil" - the name without the place.
@@ -454,7 +503,7 @@ object Texts {
             R.string.add_recognition_whisper,
             megabytes(WhisperModels.byId(EnginePresets.LOCAL_WHISPER.modelId)?.sizeBytes ?: WhisperModels.FUTO_MULTILINGUAL_74.sizeBytes),
         )
-        EnginePresets.LOCAL_PARAKEET.id -> context.getString(R.string.add_recognition_parakeet, megabytes(ParakeetModel.TOTAL_BYTES))
+        EnginePresets.LOCAL_PARAKEET.id -> context.getString(R.string.add_recognition_parakeet, megabytes(ParakeetModels.V3.totalBytes))
         EnginePresets.TINFOIL.id -> context.getString(R.string.add_recognition_tinfoil)
         else -> context.getString(R.string.add_recognition_server)
     }

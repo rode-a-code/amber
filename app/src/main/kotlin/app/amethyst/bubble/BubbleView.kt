@@ -80,6 +80,19 @@ class BubbleView(context: Context) : View(context) {
     var work: WaitProgress? = null
 
     /**
+     * While the text is written, where the work is done: on the phone (true) - the rim fills in
+     * the phone's own green, as the trust badge has it - or on a server (false), in amber. Null
+     * while it is not known: the rim stays as it was.
+     */
+    var onPhone: Boolean? = null
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+
+    /**
      * In the last stretch before the longest recording, what is left of it (1f..0f): the rim
      * burns down with it. Null otherwise.
      */
@@ -280,6 +293,7 @@ class BubbleView(context: Context) : View(context) {
     /** A spark running clockwise around the rim, its tail fading behind it in four steps. */
     private fun drawFuse(canvas: Canvas, r: Float, elapsed: Float, still: Boolean) {
         val fr = r * Fire.FUSE_RADIUS
+        fuse.color = workColor()
         bounds.set(cx - fr, cy - fr, cx + fr, cy + fr)
         val alpha = (elapsed / ENTER_MS).coerceIn(0f, 1f)
         if (still) {
@@ -306,6 +320,7 @@ class BubbleView(context: Context) : View(context) {
      */
     private fun drawProgress(canvas: Canvas, r: Float, progress: Float, elapsed: Float, stuck: Boolean = false) {
         val fr = r * Fire.FUSE_RADIUS
+        fuse.color = workColor()
         val breath = if (stuck) STUCK_LOW + (1f - STUCK_LOW) * (0.5f + 0.5f * cos(elapsed / STUCK_PULSE_MS * 2 * PI).toFloat()) else 1f
         val enter = (elapsed / ENTER_MS).coerceIn(0f, 1f) * breath
         bounds.set(cx - fr, cy - fr, cx + fr, cy + fr)
@@ -340,6 +355,7 @@ class BubbleView(context: Context) : View(context) {
     private fun drawClosingRing(canvas: Canvas, r: Float, elapsed: Float) {
         if (elapsed >= Fire.BURST_MS || work == null) return
         val fr = r * Fire.FUSE_RADIUS
+        fuse.color = Fire.AMBER
         fuse.strokeCap = Paint.Cap.ROUND
         fuse.alpha = (255 * (1 - elapsed / Fire.BURST_MS)).toInt()
         canvas.drawCircle(cx, cy, fr, fuse)
@@ -528,6 +544,9 @@ class BubbleView(context: Context) : View(context) {
             .start()
     }
 
+    /** The ring's colour while the text is written: the phone's green or the server's amber. */
+    private fun workColor(): Int = if (onPhone == true) PHONE else Fire.AMBER
+
     /** A short sideways shake, like a head saying no. */
     private fun shake() {
         animate()
@@ -563,6 +582,9 @@ class BubbleView(context: Context) : View(context) {
         /** Paused: the raised surface for the disc, its ring an ember cooling from amber. */
         const val RAISED = 0xFF1F1F1F.toInt()
         val EMBER = Fire.mix(Fire.AMBER, Fire.EMBER_RED, 0.35f)
+
+        /** The ring while a model on the phone writes: the trust badge's green for "on this phone". */
+        const val PHONE = 0xFF6CCB8F.toInt()
 
         /** The glyph under a finger, and how fast it gets there. */
         const val PRESSED_SCALE = 0.88f

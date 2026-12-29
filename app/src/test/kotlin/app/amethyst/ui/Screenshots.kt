@@ -264,20 +264,20 @@ open class Screenshots {
     )
 
     @Composable
-    private fun History(entries: List<app.amethyst.core.history.HistoryEntry>, canTryAgain: Boolean = false) {
+    private fun History(entries: List<app.amethyst.core.history.HistoryEntry>) {
         val zone = java.time.ZoneId.of("Europe/Berlin")
         app.amethyst.ui.screen.HistoryScreen(
             settings = settings, entries = entries, appName = { pkg -> APP_NAMES[pkg] ?: pkg },
             onKeepChange = {}, onCopy = {}, onShare = {}, onDeleteAll = {},
-            canTryAgain = canTryAgain, zone = zone,
+            zone = zone,
             today = java.time.Instant.ofEpochMilli(NOW).atZone(zone).toLocalDate(),
         )
     }
 
-    /** Not part of the listing set: the history with a few dictations, and a failed one to try again. */
+    /** Not part of the listing set: the history with a few dictations. */
     @Test
     @Config(qualifiers = "+h1300dp")
-    fun history() = shoot("x-history", SettingsPage.HISTORY.title()) { History(historyEntries, canTryAgain = true) }
+    fun history() = shoot("x-history", SettingsPage.HISTORY.title()) { History(historyEntries) }
 
     @Test
     @Config(qualifiers = "+h1300dp")
@@ -455,7 +455,7 @@ open class Screenshots {
             onTest = { ConnectionTester.Result.Ok("") }, onDownloadModel = {}, onImportModel = {},
             onCancelModel = {}, onDeleteModel = {}, enclaveLog = emptyList(),
             onVerifyEnclave = { app.amethyst.core.privacy.AttestationResult(false, "") },
-            parakeetState = app.amethyst.engine.ParakeetState.Missing,
+            parakeetStates = emptyMap(),
             onDownloadParakeet = {}, onCancelParakeet = {}, onDeleteParakeet = {},
         )
     }
@@ -470,7 +470,7 @@ open class Screenshots {
             onTest = { ConnectionTester.Result.Ok("") }, onDownloadModel = {}, onImportModel = {},
             onCancelModel = {}, onDeleteModel = {}, enclaveLog = emptyList(),
             onVerifyEnclave = { app.amethyst.core.privacy.AttestationResult(false, "") },
-            parakeetState = app.amethyst.engine.ParakeetState.Missing,
+            parakeetStates = emptyMap(),
             onDownloadParakeet = {}, onCancelParakeet = {}, onDeleteParakeet = {},
         )
     }
@@ -598,7 +598,7 @@ open class Screenshots {
             onTest = { ConnectionTester.Result.Ok("") }, onDownloadModel = {}, onImportModel = {},
             onCancelModel = {}, onDeleteModel = {}, enclaveLog = emptyList(),
             onVerifyEnclave = { app.amethyst.core.privacy.AttestationResult(false, "") },
-            parakeetState = app.amethyst.engine.ParakeetState.Missing,
+            parakeetStates = emptyMap(),
             onDownloadParakeet = {}, onCancelParakeet = {}, onDeleteParakeet = {},
         )
     }

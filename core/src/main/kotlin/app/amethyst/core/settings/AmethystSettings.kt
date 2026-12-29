@@ -2,6 +2,7 @@ package app.amethyst.core.settings
 
 import app.amethyst.core.engine.KeyBinding
 import app.amethyst.core.engine.ServerNames
+import app.amethyst.core.engine.ServerProviders
 import app.amethyst.core.audio.VadConfig
 import app.amethyst.core.bubble.BubbleSide
 import app.amethyst.core.engine.AmberCatalog
@@ -193,17 +194,26 @@ data class CaptureSettings(
         /** A cold local model loading, with room to spare. */
         private const val LOCAL_LOAD_MS = 60_000L
 
-        /** A model on the phone recognizing a recording, in ms per ms of audio: generous. */
+        /** A model on the phone recognizing a recording, in ms per ms of audio: generous for Parakeet, not for Whisper. */
         private const val LOCAL_RATE = 0.15
 
         /**
-         * After the server gave up: a cold local model loading and recognizing the whole
-         * recording, then the cleanup of the text it became - all of it longer for a longer
-         * recording.
+         * What a model on the phone needs for [recordedMs] of audio once it takes a recording
+         * over: a cold load, its recognition at [rate] ms per ms of audio ([EngineCapabilities.typicalRate]
+         * - [LOCAL_RATE] as the guess before one is known), then the cleanup of the text it
+         * became. All of it longer for a longer recording; the run's time limit is sized from it
+         * ([app.amethyst.core.capture.RunLimit.fallbackNeeds]), so a long recording a slow model
+         * takes over does not end as "timed out".
          */
-        private fun afterServerMs(longestMs: Long): Long =
-            LOCAL_LOAD_MS + (longestMs * LOCAL_RATE).toLong() +
-                ChatCleanup.timeoutMs(ChatCleanup.mostCharsIn(longestMs))
+        fun fallbackMs(recordedMs: Long, rate: Double = LOCAL_RATE): Long =
+            LOCAL_LOAD_MS + (recordedMs.coerceAtLeast(0) * rate).toLong() +
+                ChatCleanup.timeoutMs(ChatCleanup.mostCharsIn(recordedMs))
+
+        /**
+         * After the server gave up: the fallback on the phone, loading and recognizing the whole
+         * recording, then the cleanup of the text it became.
+         */
+        private fun afterServerMs(longestMs: Long): Long = fallbackMs(longestMs)
     }
 }
 
@@ -337,6 +347,8 @@ data class AmethystSettings(
     val words: WordsSettings = WordsSettings(),
     /** The security mode. Absent in older settings: off - no new schema version needed. */
     val privacy: PrivacySettings = PrivacySettings(),
+    /** Sending the app's event log to a server of the user's. Absent in older settings: off. */
+    val logs: LogUploadSettings = LogUploadSettings(),
 ) {
     val activeEngine: EngineConfig?
         get() = engines.firstOrNull { it.id == activeEngineId }
@@ -827,6 +839,8 @@ data class PrivacySettings(
      * and offered once ([historyOffer]).
      */
     val history: app.amethyst.core.history.HistoryKeep = app.amethyst.core.history.HistoryKeep.DAY,
+    /** How many dictations the history keeps at most, on top of [history]. */
+    val historyLimit: app.amethyst.core.history.HistoryLimit = app.amethyst.core.history.HistoryLimit.FIVE,
     /** Whether Home still offers the history to an install from before it ([app.amethyst.core.history.HistoryOffer]). */
     val historyOffer: Boolean = false,
 )
@@ -884,6 +898,40 @@ data class FallbackSettings(
      */
     val prepare: Boolean = false,
 )
+
+/**
+ * Sending the app's event log to a server the user runs ([app.amethyst.core.dictation.LogBuffer],
+ * [app.amethyst.core.dictation.LogUploader]): off by default. The events hold ids, durations and
+ * failure types, never a word that was dictated, an address or a key. [baseUrl] is the server's
+ * address as typed - the same as its speech recognition's, by default - and its key is in the
+ * encrypted store under [KEY_ALIAS].
+ */
+@Serializable
+data class LogUploadSettings(
+    val enabled: Boolean = false,
+    val baseUrl: String? = null,
+) {
+    /** The /v1 root the lines go to, under `/logs`; null without an address. */
+    fun apiRoot(): String? = baseUrl?.trim()?.takeIf { it.isNotEmpty() }?.let { OpenAiCompatibleEngine.apiRoot(it) }
+
+    companion object {
+        /** The alias the log server's key is stored under; the key itself is never in the settings. */
+        const val KEY_ALIAS = "key.logs"
+
+        /**
+         * The configured own server whose address and key prefill this page when empty: the
+         * active one when it is an own server, else the first own server with an address.
+         * Known services (Groq, OpenAI, Tinfoil, Claude) are not an own server.
+         */
+        fun ownServer(settings: AmethystSettings): EngineConfig? {
+            val own = settings.engines.filter {
+                it.kind == EngineKind.OPENAI_COMPATIBLE && !it.requireEnclave &&
+                    !it.baseUrl.isNullOrBlank() && ServerProviders.forUrl(it.baseUrl) === ServerProviders.CUSTOM
+            }
+            return own.firstOrNull { it.id == settings.activeEngineId } ?: own.firstOrNull()
+        }
+    }
+}
 
 /** The statistics: kept on this phone only, without text or audio. */
 @Serializable

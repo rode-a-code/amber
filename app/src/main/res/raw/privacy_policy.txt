@@ -24,28 +24,36 @@ Questions about this policy can also be asked at https://github.com/EinFabo/ambe
   to the address it was typed for.
 - Statistics: for each dictation the time, the app you dictated in, the number of words and
   how long it took - not what you said. You can clear them under Settings → Privacy → Statistics.
-- History: your recent dictations - their text, the app and the time - kept on this phone
-  for 24 hours unless you change it (off, 24 hours or 7 days, under Settings → Privacy → History) or
-  switch on the security mode. An install from before the history starts with it off and is
-  offered it once on Home. The text and the app are encrypted; the time is not, so what is past
+- History: your recent dictations - their text, the app, the time and their recordings -
+  kept on this phone for 24 hours unless you change it (off, 24 hours or 7 days) and at most
+  5 dictations by default (5, 10, 25 or 50, under Settings → Privacy → History) or switch on the
+  security mode. An install from before the history starts with it off and is offered it once
+  on Home. The text, the app and the recordings are encrypted; the time is not, so what is past
   its time can be deleted while the phone is locked. The keys - one per day - are in Android's
   keystore and work only while the phone is unlocked, which needs a screen lock (PIN, pattern or
   password): a locked phone can neither read the history nor add to it. On Android 9 to 11 that
   check is made in software only, a weaker protection. A day's key is deleted once the whole day
-  is past keeping, and "Delete all" deletes the entries and every key: the storage chip may hold
-  the deleted bytes for a while, but without the key they cannot be read. Copy marks the text as
-  sensitive, but some keyboards (Gboard, Samsung) keep their own clipboard history, where copied
-  text may stay. With the history on, a dictation's recording is also kept on the phone while
-  it is made, encrypted with the same keys, so it is not lost if sayEmber is ended before the
-  text is there. It is deleted once the text is there; a recording kept for Try again stays only
-  as long as that is offered (ten minutes); anything else is deleted after 24 hours at most, or
-  with the history.
+  is past keeping, and "Delete all" deletes the entries, their recordings and every key: the
+  storage chip may hold the deleted bytes for a while, but without the key they cannot be read.
+  Copy marks the text as sensitive, but some keyboards (Gboard, Samsung) keep their own clipboard
+  history, where copied text may stay. With the history on, a dictation's recording is kept
+  encrypted with the same keys from the moment it is made until its entry goes, so it can be
+  played again and transcribed again; a failed dictation keeps its error and can be transcribed
+  again too. Turning the history off, the security mode and "Delete all" delete the recordings
+  as well; while the phone is locked, what the history could not encrypt yet is kept in memory
+  only and written once it is unlocked.
 - Diagnostics: the last dictations with their timings and, on the phone only, their text.
   A report you copy to share holds each dictation's shape (characters, words, language), not
   its words, and no app's name: each app is "app 1", "app 2" and so on, the same one throughout
   the report. The list on the phone shows the apps' names. The last times sayEmber stopped
   unexpectedly are kept there too, also after a restart: only the kind of error and where in
   sayEmber's code it happened, never what was said or another app's name.
+- Event log (only while "Send logs to a server" is on): events about sayEmber itself - app
+  version, the ids of the speech recognition and model, stages with their duration, HTTP status
+  codes, types of failures, fallback decisions and, if Android reports one, how the last process
+  ended. Never what was dictated, a recording, your own words, the text of a field, the address
+  or the key. Kept in a file of at most 1 MB on the phone until it can be sent; turning the log
+  off deletes it.
 - Speech models you download.
 
 With the security mode on (Settings → Privacy → Security mode), sayEmber keeps none of a dictation's
@@ -96,7 +104,8 @@ Beyond that it never taps, swipes or acts for you.
 
 ## What leaves the phone, and to whom
 
-Only what the speech recognition and the cleanup you chose need:
+Only what the speech recognition and the cleanup you chose need, and the event log if you switch
+it on:
 
 - Speech recognition on the phone (Parakeet, Whisper): nothing is sent.
 - Android's speech recognition: your recording goes to the speech service of your phone (Google's, on most phones). sayEmber asks it to recognize on the phone, but on a phone without on-device recognition that service may send it to its maker.
@@ -104,6 +113,7 @@ Only what the speech recognition and the cleanup you chose need:
 - Groq, OpenAI: your recording goes to that company.
 - Your own server (for example sayEmber PC): your recording goes to the server at the address you entered.
 - A cleanup (Tinfoil, Claude, Groq, OpenAI, your own server): the recognized text of the dictation and sayEmber's instructions for tidying it go to that service; not the recording, and not the text already in the field.
+- Send logs to a server, when switched on: events about sayEmber itself go to the server at the address you entered - app version, the ids of the speech recognition and model, stages with durations, HTTP status codes, types of failures, fallback decisions and the last exit reason; never what was said, your own words, field text, a key or the address.
 
 These services receive your data under their own terms and privacy policies, and they see your
 phone's network address as with any connection. sayEmber sends them nothing that identifies you
@@ -117,8 +127,8 @@ this may send your voice to its maker.
 
 ## Other connections
 
-- Speech models are downloaded, when you choose one, from huggingface.co and
-  keyboard.futo.org.
+- Speech models are downloaded, when you choose one, from huggingface.co,
+  keyboard.futo.org and github.com.
 - Update check: a copy of sayEmber installed from a file from GitHub asks api.github.com once
   a day whether a newer release is out. The request carries nothing about you or your phone
   beyond what any web request does. A copy installed by an app store never asks. The

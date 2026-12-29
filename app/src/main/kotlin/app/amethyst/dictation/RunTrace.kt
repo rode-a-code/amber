@@ -80,6 +80,9 @@ internal class RunTrace(val route: String) {
     /** Set when another engine took over from an unreachable server or a failed model on the phone. */
     var fallback: String? = null
 
+    /** Why none stepped in when one could have ([app.amethyst.core.engine.FallbackBlock]); said with the failure. */
+    var fallbackBlock: app.amethyst.core.engine.FallbackBlock? = null
+
     /** A model on the phone let go of after it ran out of memory or failed ("model of parakeet let go of after OutOfMemory"). */
     var modelReleased: String? = null
 
@@ -159,6 +162,7 @@ internal class RunTrace(val route: String) {
         kept?.let(::add)
         modelReleased?.let(::add)
         fallback?.let(::add)
+        fallbackBlock?.let { add("no fallback: ${it.line()}") }
         prepared?.let(::add)
         scratch?.let(::add)
         cleanupNote?.let { add(if (namesApps) it else "cleanup routed by the app's style") }

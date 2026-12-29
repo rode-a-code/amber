@@ -10,6 +10,7 @@ import app.amethyst.accessibility.ReturnToAmber
 import app.amethyst.apps.LauncherList
 import app.amethyst.capture.MicForegroundService
 import app.amethyst.core.apps.AppsSeenInFront
+import app.amethyst.core.audio.PcmAudio
 import app.amethyst.core.bubble.BubbleEvent
 import app.amethyst.core.dictation.DictationLog
 import app.amethyst.core.dictation.DictationMemory
@@ -30,18 +31,22 @@ import app.amethyst.core.engine.ModelRelease
 import app.amethyst.core.engine.ModelSweep
 import app.amethyst.core.engine.Problem
 import app.amethyst.core.engine.RecognitionEstimate
-import app.amethyst.core.engine.sherpa.ParakeetModel
+import app.amethyst.core.engine.sherpa.ParakeetModels
 import app.amethyst.core.engine.whisper.WhisperModels
 import app.amethyst.core.net.OkHttpTransport
 import app.amethyst.core.history.HistoryKeep
+import app.amethyst.core.history.HistoryLimit
 import app.amethyst.core.onboarding.RealAppNudges
 import app.amethyst.core.privacy.SecurityMode
 import app.amethyst.core.settings.AmethystSettings
+import app.amethyst.core.settings.LogUploadSettings
 import app.amethyst.core.settings.PrivacySettings
 import app.amethyst.core.settings.EngineConfig
 import app.amethyst.core.stats.StatsSummary
 import app.amethyst.data.EstimateStore
+import app.amethyst.data.HistoryAudioPlayer
 import app.amethyst.data.HistoryStore
+import app.amethyst.data.LogUpload
 import app.amethyst.data.OwnClipboard
 import app.amethyst.data.PhoneLocales
 import app.amethyst.data.SecretStore
@@ -184,19 +189,41 @@ class Graph(
      * ended by Android while in use; none an end the user or an update asked for. On the IO pool.
      */
     fun readExitsAtStart() {
+        var last: SystemExit? = null
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
             // Only what the crash handler wrote: read now, so Diagnostics need not.
             exits.records
-            return
-        }
-        try {
-            val activities = appContext.getSystemService(ActivityManager::class.java) ?: return
-            val found = activities.getHistoricalProcessExitReasons(appContext.packageName, 0, 0).map {
-                SystemExit(reason = it.reason, importance = it.importance, status = it.status, atMs = it.timestamp)
+        } else {
+            try {
+                val activities = appContext.getSystemService(ActivityManager::class.java)
+                if (activities != null) {
+                    val found = activities.getHistoricalProcessExitReasons(appContext.packageName, 0, 0).map {
+                        SystemExit(reason = it.reason, importance = it.importance, status = it.status, atMs = it.timestamp)
+                    }
+                    last = found.maxByOrNull { it.atMs }
+                    exits.foundAtStart(found)
+                }
+            } catch (e: Exception) {
+                android.util.Log.w("Embersay", "exit reasons not read: ${e.javaClass.simpleName}")
             }
-            exits.foundAtStart(found)
-        } catch (e: Exception) {
-            android.util.Log.w("Embersay", "exit reasons not read: ${e.javaClass.simpleName}")
+        }
+        logAppStart(last)
+    }
+
+    /**
+     * One event at app start for the log server when it is switched on ([LogUpload]): the app
+     * version is added to every event there, and the last process end as Android reports it (or
+     * the newest crash the app wrote itself before Android 11) - reason only, never what was said.
+     */
+    private fun logAppStart(last: SystemExit?) {
+        val reason = last?.let { ExitRecords.reasonName(it.reason) } ?: exits.records.value.firstOrNull()?.kind?.name
+        appScope.launch {
+            val stored = loadedSettings.filterNotNull().first()
+            if (!stored.logs.enabled) return@launch
+            // The StateFlow mirrors the loaded settings a moment later; wait until it agrees.
+            settings.first { it.logs.enabled }
+            logUpload.log("app_start", "exit_reason" to reason)
+            logUpload.flush()
         }
     }
 
@@ -302,6 +329,17 @@ class Graph(
 
     /** One HTTP client for the engines, the model lists and the model downloads, so they share connections and threads. */
     val httpTransport: OkHttpTransport by lazy { OkHttpTransport() }
+
+    /** The event log on its way to the user's server ([app.amethyst.data.LogUpload]): sent in the background, never on a dictation's way. */
+    val logUpload: LogUpload by lazy {
+        LogUpload(
+            app, settings, httpTransport, { secretStore.get(LogUploadSettings.KEY_ALIAS) }, appScope, BuildConfig.VERSION_NAME,
+        ).also { upload ->
+            // Off, what was collected goes. Address and key edits send nothing: only "Send
+            // now", a finished dictation and the app start do.
+            appScope.launch { settings.collect { if (!it.logs.enabled) upload.forget() } }
+        }
+    }
 
     /** Compresses recordings for Amber servers that take Ogg Opus. */
     val opusEncoder = OpusEncoder(app)
@@ -465,6 +503,9 @@ class Graph(
      */
     val history = HistoryStore(app).also { store -> memory.hold { store.deleteAll() } }
 
+    /** Plays a history entry's recording, sealed while playing it ([HistoryStore.streamAudio]). */
+    val historyPlayer = HistoryAudioPlayer(history, app)
+
     /**
      * A running dictation's recording on disk, sealed with the history's keys - only with the
      * history on - so a process killed meanwhile does not lose it: Home offers it at the next
@@ -479,6 +520,8 @@ class Graph(
     val spoolWriter = SpoolWriter(spool)
 
     init {
+        // A playing history recording stops with the history (the security mode's wipe).
+        memory.hold { historyPlayer.stop() }
         // The kept recording's disk copy follows what is kept in memory: gone with it, for as long as it.
         appScope.launch(Dispatchers.IO) {
             memory.kept.changes.collect {
@@ -504,9 +547,10 @@ class Graph(
         val settings = loadedSettings.value ?: return
         appScope.launch(Dispatchers.IO) {
             val keep = SecurityMode.historyKeep(settings)
+            val limit = settings.privacy.historyLimit
             // A recording an earlier process left goes after 24 hours, Home opened or not.
             pruneSpool(keep)
-            history.prune(keep)
+            history.prune(keep, limit)
             historyChanges.update { it + 1 }
         }
     }
@@ -524,13 +568,16 @@ class Graph(
         // What is past its time goes at every start and whenever the choice changes - off, or
         // the security mode, takes it all.
         appScope.launch(Dispatchers.IO) {
-            loadedSettings.filterNotNull().map(SecurityMode::historyKeep).distinctUntilChanged().collect { keep ->
-                // Off, its keys go: so does the recording sealed with them.
-                if (keep == HistoryKeep.OFF) runCatching { spool.deleteAll() }
-                pruneSpool(keep)
-                history.prune(keep)
-                historyChanges.update { it + 1 }
-            }
+            loadedSettings.filterNotNull()
+                .map { SecurityMode.historyKeep(it) to it.privacy.historyLimit }
+                .distinctUntilChanged()
+                .collect { (keep, limit) ->
+                    // Off, its keys go: so does the recording sealed with them.
+                    if (keep == HistoryKeep.OFF) runCatching { spool.deleteAll() }
+                    pruneSpool(keep)
+                    history.prune(keep, limit)
+                    historyChanges.update { it + 1 }
+                }
         }
     }
 
@@ -541,9 +588,10 @@ class Graph(
      */
     fun deleteHistory() {
         OwnClipboard.forgetIfOurs(appContext)
+        historyPlayer.stop()
         appScope.launch(Dispatchers.IO) {
             try {
-                // The recording on disk is sealed with the keys that go now.
+                // The recordings on disk and in the history are sealed with the keys that go now.
                 spool.deleteAll()
                 history.deleteAll()
             } catch (e: Exception) {
@@ -553,20 +601,77 @@ class Graph(
         }
     }
 
+    /** The history as the settings say now: [SecurityMode.historyKeep] and at most the chosen count. */
+    private fun historyLimit(): HistoryLimit = loadedSettings.value?.privacy?.historyLimit ?: HistoryLimit.FIVE
+
     /**
-     * Keeps a dictation's [text], dictated into [app], in the history - unless the history is off,
-     * the security mode on, or the phone locked. Off the caller's thread.
+     * Begins the history entry for the recording begun [id], before its words are known: its
+     * recording goes with it ([spoolFile] moved, or [audio] sealed when there is none). Off the
+     * caller's thread.
      */
-    fun keepInHistory(text: String, app: String?, miss: CleanupMiss? = null) {
-        if (SecurityMode.historyKeep(loadedSettings.value) == HistoryKeep.OFF || text.isBlank()) return
-        // A "Delete all" or the security mode's wipe before the add runs refuses it.
-        val ticket = history.ticket()
+    suspend fun beginHistoryEntry(id: Long, app: String?, ticket: Long, audio: PcmAudio?, spoolFile: File?): Boolean =
+        withContext(Dispatchers.IO) {
+            val kept = history.beginEntry(
+                id, app, ticket, audio, spoolFile,
+                keep = { SecurityMode.historyKeep(loadedSettings.value) },
+                limit = { historyLimit() },
+            )
+            historyChanges.update { it + 1 }
+            kept
+        }
+
+    /** Gives the history entry [id] its words, or with [failed] the message why they did not come. Off the caller's thread. */
+    suspend fun finishHistoryEntry(id: Long, text: String, miss: CleanupMiss?, failed: Boolean, ticket: Long, app: String? = null): Boolean =
+        withContext(Dispatchers.IO) {
+            val changed = history.finishEntry(id, text, miss, failed, ticket, app)
+            if (changed) historyChanges.update { it + 1 }
+            changed
+        }
+
+    /** [finishHistoryEntry] from a caller that cannot wait for it (a failure path). */
+    fun finishHistoryEntrySoon(id: Long, text: String, miss: CleanupMiss? = null, failed: Boolean = false, ticket: Long, app: String? = null) {
+        appScope.launch(Dispatchers.IO) { finishHistoryEntry(id, text, miss, failed, ticket, app) }
+    }
+
+    /** Deletes one history entry and its recording. */
+    fun deleteHistoryEntry(id: Long) {
+        historyPlayer.stopIf(id)
         appScope.launch(Dispatchers.IO) {
-            // Asked again as it is written, under the lock "Delete all" takes: the security mode
-            // may have gone on meanwhile.
-            history.add(text, app, ticket, miss) { SecurityMode.historyKeep(loadedSettings.value) }
-            // With every dictation, as the history's own past days go: a leftover past its time too.
-            pruneSpool(SecurityMode.historyKeep(loadedSettings.value))
+            history.deleteEntry(id)
+            historyChanges.update { it + 1 }
+        }
+    }
+
+    /**
+     * Keeps a dictation's [text] as a text-only entry (a Try again whose entry is gone, e.g. a
+     * cancelled dictation's retry) - refused when the history is off or a [deleteAll] came after
+     * [ticket]; while the phone is locked it waits and is written on unlock ([HistoryStore.add]).
+     */
+    suspend fun addHistoryText(text: String, app: String?, miss: CleanupMiss?, ticket: Long): Boolean =
+        withContext(Dispatchers.IO) {
+            if (SecurityMode.historyKeep(loadedSettings.value) == HistoryKeep.OFF || text.isBlank()) return@withContext false
+            val kept = history.add(
+                text, app, ticket, miss,
+                keep = { SecurityMode.historyKeep(loadedSettings.value) },
+                limit = { historyLimit() },
+            )
+            if (kept) {
+                pruneSpool(SecurityMode.historyKeep(loadedSettings.value))
+                historyChanges.update { it + 1 }
+            }
+            kept
+        }
+
+    /** [addHistoryText] from a caller that cannot wait for it (a failure path). */
+    fun addHistoryTextSoon(text: String, app: String?, miss: CleanupMiss? = null) {
+        val ticket = history.ticket()
+        appScope.launch(Dispatchers.IO) { addHistoryText(text, app, miss, ticket) }
+    }
+
+    /** Writes what the history held while the phone was locked; called on unlock. */
+    fun flushHistory() {
+        appScope.launch(Dispatchers.IO) {
+            history.flush()
             historyChanges.update { it + 1 }
         }
     }
@@ -745,8 +850,8 @@ class Graph(
         withContext(Dispatchers.IO) { whisperModels }
         val entries = runCatching { folder.listFiles() }.getOrNull() ?: return
         val named = loadedSettings.filterNotNull().first().engines.mapNotNull { it.modelId }
-        val current = WhisperModels.all.map { it.id }.toSet() + WhisperModels.IMPORTED_ID + ParakeetModel.ID +
-            named + modelMarks.checking()
+        val current = WhisperModels.all.map { it.id }.toSet() + WhisperModels.IMPORTED_ID +
+            ParakeetModels.all.map { it.id } + named + modelMarks.checking()
         val doomed = ModelSweep.stale(entries.map { if (it.isDirectory) it.name + "/" else it.name }, current)
         var freed = 0L
         for (name in doomed) {
@@ -780,7 +885,7 @@ class Graph(
 
     /** The id [ModelLoadMarks] knows [engine]'s model on the phone by; null for an engine elsewhere. */
     private fun modelIdOf(engine: EngineConfig): String? = when (engine.kind) {
-        EngineKind.LOCAL_SHERPA -> ParakeetModel.ID
+        EngineKind.LOCAL_SHERPA -> ParakeetModels.byId(engine.modelId)?.id
         EngineKind.WHISPER_CPP -> engine.modelId ?: WhisperModels.default.id
         else -> null
     }
@@ -788,7 +893,8 @@ class Graph(
     /** Checks the files of the suspect model [id] in the background; Diagnostics say what came of it. */
     private fun checkModel(id: String) {
         appScope.launch(Dispatchers.IO) {
-            val health = if (id == ParakeetModel.ID) parakeetModels.recheck() else whisperModels.recheck(id)
+            val parakeet = ParakeetModels.byId(id)
+            val health = if (parakeet != null) parakeetModels.recheck(parakeet) else whisperModels.recheck(id)
             // A picked file has no hash: a first end inside its load is let go of, a second marks it.
             val picked = id == WhisperModels.IMPORTED_ID
             when (health) {
@@ -813,7 +919,7 @@ class Graph(
 
     /** Whether a model on the phone is downloaded; an engine elsewhere needs none. */
     fun modelReady(config: EngineConfig): Boolean = when (config.kind) {
-        EngineKind.LOCAL_SHERPA -> parakeetModels.isReady()
+        EngineKind.LOCAL_SHERPA -> ParakeetModels.byId(config.modelId)?.let(parakeetModels::isReady) ?: false
         EngineKind.WHISPER_CPP -> whisperModels.isReady(config.modelId ?: WhisperModels.default.id)
         else -> true
     }
@@ -828,6 +934,8 @@ class Graph(
 
     /** A dictation with [engine] starts: its model loads while the user is still speaking. */
     fun dictationStarting(engine: EngineConfig?) {
+        // No recording from the history may play into the microphone that opens next.
+        historyPlayer.stop()
         lastDictationAt = SystemClock.elapsedRealtime()
         prepareForDictation(engine)
     }
@@ -846,12 +954,13 @@ class Graph(
     private fun prepareForDictation(engine: EngineConfig?) {
         if (engine == null) return
         if (engine.kind == EngineKind.LOCAL_SHERPA) {
-            if (!parakeetModels.isReady()) return
+            val model = ParakeetModels.byId(engine.modelId) ?: return
+            if (!parakeetModels.isReady(model)) return
             appScope.launch(sherpaRuntime.dispatcher) {
-                runCatching { sherpaRuntime.ensureLoaded(parakeetModels.dir.path) }
+                runCatching { sherpaRuntime.ensureLoaded(parakeetModels.dirOf(model).path) }
                     .onFailure { android.util.Log.w("Embersay", "parakeet warm-up failed", it) }
             }
-            scheduleRelease({ maxOf(loadedModelBytes(), ParakeetModel.TOTAL_BYTES) }, ModelRelease::beforeDictation)
+            scheduleRelease({ maxOf(loadedModelBytes(), model.totalBytes) }, ModelRelease::beforeDictation)
             return
         }
         if (engine.kind != EngineKind.WHISPER_CPP) return

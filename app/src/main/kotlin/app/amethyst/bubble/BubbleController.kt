@@ -61,6 +61,8 @@ class BubbleController(
     private val onMoved: (side: BubbleSide, edgeY: Float) -> Unit,
     /** The bubble was dropped on the hide target while this app was in front. */
     private val onHideIn: (packageName: String) -> Unit,
+    /** Whether Amber's screens are dark; the caption beside the bubble wears their colours. */
+    dark: () -> Boolean = { true },
 ) {
 
     /**
@@ -75,6 +77,9 @@ class BubbleController(
     private val view = BubbleView(service)
     private var params: WindowManager.LayoutParams? = null
     private var attached = false
+
+    /** The bubble's caption while a dictation waits for its text: what is going on just now ([setCaption]). */
+    private val caption = StageCaption(service, dark)
 
     /**
      * Ember's sparks rise above the bubble, out of its window. They get a second overlay window
@@ -350,6 +355,7 @@ class BubbleController(
         params = null
         sparkParams = null
         menuParams = null
+        caption.remove()
     }
 
     /**
@@ -544,6 +550,22 @@ class BubbleController(
         view.command = on
     }
 
+    /**
+     * What is going on while the dictation waits for its text, beside the bubble ([StageCaption]);
+     * null takes the caption away. [onPhone]: the work is done on the phone or on a server, for
+     * the ring's colour and the caption's dot ([BubbleView.onPhone]); null changes neither.
+     */
+    fun setCaption(text: String?, onPhone: Boolean?) {
+        view.onPhone = if (text == null) null else onPhone ?: view.onPhone
+        caption.show(text, onPhone)
+        placeCaption()
+    }
+
+    private fun placeCaption() {
+        if (!attached) return
+        caption.move(screen(), frame())
+    }
+
     /** Invisible at once, sparks included, without the vanish animation - for a screenshot. */
     fun setHiddenForCapture(hidden: Boolean) {
         capturing = hidden
@@ -556,6 +578,9 @@ class BubbleController(
     /** On the screen unless it vanished or a screenshot is being taken. */
     private fun applyWindowVisibility() {
         view.visibility = if (vanished || capturing) View.INVISIBLE else View.VISIBLE
+        // The caption shows with the bubble, and only with it.
+        caption.bubbleShown(shown && !vanished && !capturing)
+        placeCaption()
     }
 
     /**
@@ -1100,6 +1125,8 @@ class BubbleController(
         val layoutParams = params ?: return
         runCatching { windowManager?.updateViewLayout(view, layoutParams) }
             .onFailure { Log.w(TAG, "could not update bubble layout", it) }
+        // The caption follows the bubble, dragged or gliding.
+        placeCaption()
         val sparks = sparkParams ?: return
         // Off the screen it stays where it is; showSparks() brings it along first.
         if (sparkView.visibility != View.VISIBLE) return

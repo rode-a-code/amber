@@ -17,6 +17,8 @@ import app.amethyst.core.engine.ModelDownload
 import app.amethyst.core.engine.download.DownloadHold
 import app.amethyst.core.engine.download.HoldStep
 import app.amethyst.core.engine.download.NetworkFacts
+import app.amethyst.core.engine.sherpa.ParakeetModel
+import app.amethyst.core.engine.sherpa.ParakeetModels
 import app.amethyst.core.engine.whisper.ModelSlots.SlotState
 import app.amethyst.core.engine.whisper.WhisperModels
 import app.amethyst.core.settings.EngineConfig
@@ -102,7 +104,7 @@ class ModelDownloads(
     fun needsDownload(option: EngineOption): Boolean {
         val whisperId = option.whisperModelId
         return when {
-            option == EngineOption.PARAKEET -> !parakeet.isReady()
+            option == EngineOption.PARAKEET -> !parakeet.isReady(ParakeetModels.V3)
             whisperId != null -> !whisper.isReady(whisperId)
             else -> false
         }
@@ -190,7 +192,7 @@ class ModelDownloads(
         timer?.cancel()
         val before = bytesKept(option)
         when {
-            option == EngineOption.PARAKEET -> parakeet.download()
+            option == EngineOption.PARAKEET -> parakeet.download(ParakeetModels.V3)
             option.whisperModelId != null -> WhisperModels.byId(option.whisperModelId)?.let(whisper::download)
             else -> Unit
         }
@@ -225,10 +227,10 @@ class ModelDownloads(
     private fun ended(option: EngineOption): Flow<Any?> {
         val whisperId = option.whisperModelId
         return when {
-            option == EngineOption.PARAKEET -> parakeet.state.map {
-                when (it) {
+            option == EngineOption.PARAKEET -> parakeet.states.map { states ->
+                when (val state = states[ParakeetModels.V3.id]) {
                     is ParakeetState.Busy -> BUSY
-                    is ParakeetState.Failed -> it.problem
+                    is ParakeetState.Failed -> state.problem
                     else -> null
                 }
             }
@@ -244,7 +246,7 @@ class ModelDownloads(
     }
 
     private fun isBusy(option: EngineOption): Boolean = when {
-        option == EngineOption.PARAKEET -> parakeet.state.value is ParakeetState.Busy
+        option == EngineOption.PARAKEET -> parakeet.stateOf(ParakeetModels.V3) is ParakeetState.Busy
         else -> whisper.states.value[option.whisperModelId] is SlotState.Busy
     }
 
@@ -254,7 +256,7 @@ class ModelDownloads(
     private fun bytesKept(option: EngineOption): Long {
         val whisperId = option.whisperModelId
         return when {
-            option == EngineOption.PARAKEET -> parakeet.bytesOnPhone()
+            option == EngineOption.PARAKEET -> parakeet.bytesOnPhone(ParakeetModels.V3)
             whisperId != null -> whisper.bytesOnPhone(whisperId)
             else -> 0
         }
@@ -307,14 +309,14 @@ class ModelDownloads(
         cancelWait(option)
         if (!needsDownload(option)) return
         Log.i(TAG, "${option.name} is not wanted any more - its download is let go")
-        if (option == EngineOption.PARAKEET) parakeet.cancel() else option.whisperModelId?.let(whisper::cancel)
+        if (option == EngineOption.PARAKEET) parakeet.cancel(ParakeetModels.V3) else option.whisperModelId?.let(whisper::cancel)
     }
 
     /** Whether [option]'s model is on the phone, as it changes - for the recognition that waits for it. */
     fun ready(option: EngineOption): Flow<Boolean> {
         val whisperId = option.whisperModelId
         return when {
-            option == EngineOption.PARAKEET -> parakeet.state.map { it is ParakeetState.Ready }
+            option == EngineOption.PARAKEET -> parakeet.states.map { it[ParakeetModels.V3.id] is ParakeetState.Ready }
             whisperId != null -> whisper.states.map { it[whisperId] is SlotState.Ready }
             else -> flowOf(true)
         }
@@ -322,7 +324,7 @@ class ModelDownloads(
 
     /** The download the [config] engine is waiting for, or null when it is not downloading. */
     fun forEngine(config: EngineConfig): ModelDownload? = when (config.kind) {
-        EngineKind.LOCAL_SHERPA -> forOption(EngineOption.PARAKEET)
+        EngineKind.LOCAL_SHERPA -> ParakeetModels.byId(config.modelId)?.let(::forParakeet)
         EngineKind.WHISPER_CPP -> forWhisper(config.modelId ?: WhisperModels.default.id)
         else -> null
     }
@@ -332,7 +334,7 @@ class ModelDownloads(
         if (held == option) return false
         val whisperId = option.whisperModelId
         return when {
-            option == EngineOption.PARAKEET -> parakeet.state.value is ParakeetState.Failed
+            option == EngineOption.PARAKEET -> parakeet.stateOf(ParakeetModels.V3) is ParakeetState.Failed
             whisperId != null -> whisper.states.value[whisperId] is SlotState.Failed
             else -> false
         }
@@ -343,7 +345,7 @@ class ModelDownloads(
         val whisperId = option.whisperModelId
         return when {
             // A model on the phone wins over a wait held for it - it was fetched some other way.
-            option == EngineOption.PARAKEET -> when (val state = parakeet.state.value) {
+            option == EngineOption.PARAKEET -> when (val state = parakeet.stateOf(ParakeetModels.V3)) {
                 is ParakeetState.Busy -> ModelDownload.Running(state.received, state.total)
                 is ParakeetState.Ready -> null
                 else -> inHand { it == EngineOption.PARAKEET }
@@ -351,6 +353,17 @@ class ModelDownloads(
             whisperId != null -> forWhisper(whisperId)
             else -> null
         }
+    }
+
+    /**
+     * The download [model] is waiting for, or null when it is not downloading. Every variant
+     * resolves by its own id: one downloading does not hold dictation up while another is ready.
+     */
+    private fun forParakeet(model: ParakeetModel): ModelDownload? = when (val state = parakeet.stateOf(model)) {
+        is ParakeetState.Busy -> ModelDownload.Running(state.received, state.total)
+        is ParakeetState.Ready -> null
+        // Only the introduction's Parakeet (v3) is ever held; other variants are not waited for.
+        else -> if (model.id == ParakeetModels.V3.id) inHand { it == EngineOption.PARAKEET } else null
     }
 
     private fun forWhisper(modelId: String): ModelDownload? = when (val state = whisper.states.value[modelId]) {

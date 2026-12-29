@@ -86,6 +86,29 @@
     <string name="toast_screen_off_insert_again">Screen was off. Tap the field, hold the bubble, choose Insert again.</string>
     <string name="fallback_no_credit">No credit left at %1$s. Recognized with %2$s instead.</string>
     <string name="fallback_model_gone">Model missing on %1$s. Recognized with %2$s instead.</string>
+    <!-- Why nothing stepped in when the speech recognition failed (FallbackBlock): the way out for a toast, the reason for the screen. -->
+    <string name="fallback_block_off">Fallback is off. Turn it on under When the server fails.</string>
+    <string name="fallback_block_off_note">The fallback is switched off. Turn it on under Speech recognition → When the server fails.</string>
+    <string name="fallback_block_no_phone_model">No model on this phone steps in. Download Parakeet.</string>
+    <string name="fallback_block_no_phone_model_note">No speech model on this phone can step in. Add Parakeet under Speech recognition and download it.</string>
+    <string name="fallback_block_picked_removed">The speech recognition picked to step in was removed. Pick another.</string>
+    <string name="fallback_block_picked_removed_note">The speech recognition picked to step in was removed. Choose another under When the server fails.</string>
+    <string name="fallback_block_less_private">%1$s doesn\'t step in: less private. Pick another.</string>
+    <string name="fallback_block_less_private_note">%1$s is less private and does not step in. Choose another under When the server fails.</string>
+    <string name="fallback_block_not_downloaded">%1$s isn\'t downloaded. Download it under Speech recognition.</string>
+    <string name="fallback_block_not_downloaded_note">%1$s is not downloaded. Download it under Speech recognition.</string>
+    <string name="fallback_block_failed">%1$s failed on this phone too: %2$s</string>
+    <string name="fallback_block_too_big">%1$s needs more memory than this phone has. Use a server.</string>
+
+    <!-- What is going on while the text is written (TranscribeStage): the bubble's caption and Home's line. -->
+    <string name="stage_connecting">Connecting to server…</string>
+    <string name="stage_sending">Sending recording…</string>
+    <string name="stage_server_loading_model">Loading model on server…</string>
+    <string name="stage_server_transcribing">Transcribing on server…</string>
+    <string name="stage_falling_back">Another speech recognition steps in…</string>
+    <string name="stage_phone_loading_model">Loading model on this phone…</string>
+    <string name="stage_phone_transcribing">Transcribing on this phone…</string>
+    <string name="stage_cleaning_up">Cleaning up text…</string>
     <string name="toast_copy_last">Couldn\'t insert. Hold the bubble, choose Copy last, then paste.</string>
     <string name="toast_cancelled_kept">Stopped. The recording is kept for Try again.</string>
     <string name="toast_still_working">Still working. Hold the bubble to cancel.</string>

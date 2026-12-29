@@ -4,7 +4,7 @@ import android.content.Context
 import android.os.Process
 import android.util.Log
 import app.amethyst.core.engine.ModelLoadMarks
-import app.amethyst.core.engine.sherpa.ParakeetModel
+import app.amethyst.core.engine.sherpa.ParakeetModels
 import app.amethyst.core.engine.sherpa.TransducerRuntime
 import com.k2fsa.sherpa.onnx.FeatureConfig
 import com.k2fsa.sherpa.onnx.OfflineModelConfig
@@ -48,9 +48,13 @@ class SherpaRuntime(private val context: Context, private val marks: ModelLoadMa
         synchronized(lock) {
             if (recognizer != null && loadedDir == modelDir) return
             releaseLocked()
+            val dir = File(modelDir)
+            // The directory is named by its id ([ParakeetModelStore.dirOf]); the joiner differs
+            // per model (quantized for v3 and Unified EN, float32 for TranscribePsy2).
+            val model = ParakeetModels.byId(dir.name) ?: throw IllegalStateException("unknown parakeet model: ${dir.name}")
             // sherpa-onnx reads a missing file as an empty buffer and onnxruntime then aborts
             // the whole process from native code; a Kotlin exception ends just the dictation.
-            if (!ParakeetModel.isComplete(File(modelDir))) throw IllegalStateException("model files missing: $modelDir")
+            if (!model.isComplete(dir)) throw IllegalStateException("model files missing: $modelDir")
             val started = System.currentTimeMillis()
             val config = OfflineRecognizerConfig(
                 // The NeMo model carries its own feature settings; sherpa-onnx reads them from
@@ -60,7 +64,7 @@ class SherpaRuntime(private val context: Context, private val marks: ModelLoadMa
                     transducer = OfflineTransducerModelConfig(
                         encoder = File(modelDir, "encoder.int8.onnx").path,
                         decoder = File(modelDir, "decoder.int8.onnx").path,
-                        joiner = File(modelDir, "joiner.int8.onnx").path,
+                        joiner = File(modelDir, model.joiner).path,
                     ),
                     tokens = File(modelDir, "tokens.txt").path,
                     numThreads = DevicePlan.now(context).threads,
@@ -68,8 +72,7 @@ class SherpaRuntime(private val context: Context, private val marks: ModelLoadMa
                 ),
                 decodingMethod = "greedy_search",
             )
-            // The model's directory is named by its id ([ParakeetModelStore.dir]).
-            recognizer = marks.loading(File(modelDir).name) { OfflineRecognizer(config = config) }
+            recognizer = marks.loading(model.id) { OfflineRecognizer(config = config) }
             loadedDir = modelDir
             Log.i(TAG, "parakeet ready in ${System.currentTimeMillis() - started} ms")
         }

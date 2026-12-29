@@ -38,7 +38,6 @@
     <string name="home_opening_mic">Mikrofon wird geöffnet …</string>
     <string name="home_paused">Pausiert. Tippe zum Einfügen.</string>
     <string name="home_listening">sayEmber hört zu. Tippe zum Stoppen.</string>
-    <string name="home_writing">sayEmber schreibt …</string>
     <string name="home_done">Eingefügt</string>
     <string name="home_done_clipboard">In der Zwischenablage</string>
     <string name="home_command">Befehl: %1$s</string>

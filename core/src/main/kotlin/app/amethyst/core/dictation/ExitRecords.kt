@@ -142,7 +142,7 @@ object ExitRecords {
         }
         val always = kind == ExitKind.CRASH || kind == ExitKind.NATIVE_CRASH || kind == ExitKind.ANR
         if (!always && exit.importance >= IMPORTANCE_CACHED) return null
-        val name = REASON_NAMES[exit.reason] ?: "reason ${exit.reason}"
+        val name = reasonName(exit.reason)
         val signal = if (exit.reason == REASON_SIGNALED) " (signal ${exit.status})" else ""
         return ExitRecord(exit.atMs, kind, "Android: $name$signal, importance ${exit.importance}")
     }
@@ -160,6 +160,9 @@ object ExitRecords {
             .sortedByDescending { it.atMs }
             .take(MAX)
     }
+
+    /** Android's name for an exit [reason] - English, as all of Diagnostics' copy. */
+    fun reasonName(reason: Int): String = REASON_NAMES[reason] ?: "reason $reason"
 
     /** How a copied report names [kind] - English, as all of Diagnostics' copy. */
     fun reportName(kind: ExitKind): String = when (kind) {
