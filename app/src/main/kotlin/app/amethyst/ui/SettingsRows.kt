@@ -68,7 +68,7 @@ import app.amethyst.ui.theme.AmberShapes
 internal val PageGutter = 16.dp
 
 /** Space between a group's edge and what is in it; labels and notes line up with it. */
-private val Inset = 20.dp
+internal val Inset = 20.dp
 
 /** The gap of page between two rows of a group, which makes each row a segment of its own. */
 private val SegmentGap = 2.dp
@@ -260,7 +260,11 @@ fun MainSwitch(
 
 private val MainSwitchShape = RoundedCornerShape(28.dp)
 
-/** A setting that is on or off, with an optional short line under it. The whole row toggles. */
+/**
+ * A setting that is on or off, with an optional short line under it. The whole row toggles;
+ * [enabled] off greys the switch and takes no taps. Padded by the card it sits in ([SectionCard]),
+ * or by its [modifier] where a group holds plain rows too.
+ */
 @Composable
 fun ToggleRow(
     label: String,
@@ -268,12 +272,14 @@ fun ToggleRow(
     checked: Boolean,
     onChange: (Boolean) -> Unit,
     leading: (@Composable () -> Unit)? = null,
+    enabled: Boolean = true,
+    modifier: Modifier = Modifier,
 ) {
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clip(AmberShapes.Inner)
-            .toggleable(value = checked, role = Role.Switch, onValueChange = onChange)
+            .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onChange)
             .padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -283,16 +289,17 @@ fun ToggleRow(
             Text(label, style = RowTitle, color = AmberPalette.Text)
             if (description != null) Text(description, style = RowSummary, color = AmberPalette.Muted)
         }
-        AmberSwitch(checked)
+        AmberSwitch(checked, enabled)
     }
 }
 
 /** The switch itself; its row does the toggling, so it takes no clicks of its own. */
 @Composable
-internal fun AmberSwitch(checked: Boolean) {
+internal fun AmberSwitch(checked: Boolean, enabled: Boolean = true) {
     Switch(
         checked = checked,
         onCheckedChange = null,
+        enabled = enabled,
         colors = SwitchDefaults.colors(
             checkedThumbColor = AmberPalette.Background,
             checkedTrackColor = AmberPalette.Primary,

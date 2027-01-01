@@ -49,6 +49,9 @@
     <string name="recognition_switched">%1$s ist jetzt aktiv</string>
     <string name="recognition_kept">%1$s bleibt aktiv. Das bessere Modell wird nicht heruntergeladen.</string>
     <string name="recognition_cleanup_only">Nur für die Bereinigung</string>
+    <string name="phone_only">Nur auf diesem Handy erkennen</string>
+    <string name="phone_only_note">Dein Server bleibt eingerichtet. Schalte das aus, um ihn wieder zu nutzen.</string>
+    <string name="phone_only_no_model_note">Lade erst ein Modell herunter</string>
     <string name="recording_ending">Ende</string>
     <string name="recording_auto_stop">Bei Stille automatisch stoppen</string>
     <string name="recording_auto_stop_note">Aus: Die Aufnahme läuft, bis du wieder tippst</string>
@@ -198,7 +201,7 @@
     <string name="quick_menu_empty">Leer</string>
     <string name="quick_menu_in_use">Belegt: %1$s</string>
     <string name="quick_menu_swap_note">Wählst du einen belegten Platz, tauschen die beiden.</string>
-    <string name="quick_menu_fixed">Während du diktierst, bleibt das Menü fest: Abbrechen, Ohne Bereinigung, Neu anfangen, Pause.</string>
+    <string name="quick_menu_fixed">Während du diktierst, bleibt das Menü fest: Abbrechen, Ohne Bereinigung, Neu anfangen, Pause. Der fünfte Platz wechselt immer zwischen Handy und Server.</string>
     <string name="quick_menu_reset">Auf Standard zurücksetzen</string>
     <string name="recording_sounds">Ton bei Start und Stopp</string>
     <string name="recording_sounds_note">Ein leiser Ton, wenn die Aufnahme beginnt und endet</string>

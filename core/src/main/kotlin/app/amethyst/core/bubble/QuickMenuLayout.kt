@@ -25,10 +25,14 @@ enum class QuickMenuItem(val id: String) {
 
 /**
  * The idle quick menu as the user put it together (Settings -> Bubble -> Quick menu): four
- * places, top to bottom on both edges, each an item or empty. Listening and working stay fixed,
- * so Cancel keeps the top place under the thumb.
+ * places, top to bottom on both edges, each an item or empty. The fifth place of the fan
+ * always holds the "Phone only" switch ([QuickActions.slots]); listening and working stay
+ * fixed, so Cancel keeps the top place under the thumb.
  */
 object QuickMenuLayout {
+
+    /** How many places of the idle fan the user can choose: the four above the fixed switch. */
+    const val PLACES = 4
 
     /**
      * Today's menu, for everyone who never opens the editor. Hiding the bubble in an app is a
@@ -49,22 +53,22 @@ object QuickMenuLayout {
     fun idle(stored: List<String?>?): List<QuickMenuItem?> {
         if (stored == null) return DEFAULT_IDLE
         val seen = mutableSetOf<QuickMenuItem>()
-        return List(QuickMenuGeometry.SLOTS) { i ->
+        return List(PLACES) { i ->
             QuickMenuItem.byId(stored.getOrNull(i))?.takeIf { seen.add(it) }
         }
     }
 
     /** What to store for [layout]: null while it is today's menu, so it follows the default. */
     fun store(layout: List<QuickMenuItem?>): List<String?>? =
-        if (layout == DEFAULT_IDLE) null else List(QuickMenuGeometry.SLOTS) { i -> layout.getOrNull(i)?.id }
+        if (layout == DEFAULT_IDLE) null else List(PLACES) { i -> layout.getOrNull(i)?.id }
 
     /**
      * [item] (null: empty) put into [place]. An item already in another place swaps with what
      * was in [place], so every item is in one place at most.
      */
     fun choose(layout: List<QuickMenuItem?>, place: Int, item: QuickMenuItem?): List<QuickMenuItem?> {
-        require(place in 0 until QuickMenuGeometry.SLOTS) { "place $place" }
-        val places = List(QuickMenuGeometry.SLOTS) { layout.getOrNull(it) }.toMutableList()
+        require(place in 0 until PLACES) { "place $place" }
+        val places = List(PLACES) { layout.getOrNull(it) }.toMutableList()
         val other = item?.let { places.indexOf(it) }?.takeIf { it >= 0 && it != place }
         if (other != null) places[other] = places[place]
         places[place] = item

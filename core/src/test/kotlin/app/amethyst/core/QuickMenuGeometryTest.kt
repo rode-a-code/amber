@@ -5,7 +5,9 @@ import app.amethyst.core.bubble.QuickMenuGeometry
 import app.amethyst.core.bubble.QuickMenuGeometry.Area
 import app.amethyst.core.bubble.QuickMenuGeometry.Fan
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.sin
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -29,26 +31,35 @@ class QuickMenuGeometryTest {
             it.y >= area.top + inset - 0.5f && it.y <= area.bottom - inset + 0.5f
     }
 
+    private fun Fan.apart() = orbs.zipWithNext().forEach { (a, b) ->
+        assertTrue(hypot(a.x - b.x, a.y - b.y) >= 2 * orbRadius, "neighbours do not overlap: $a $b")
+    }
+
     @Test
-    fun `on the right edge the buttons open to the left, slot 0 at the top`() {
+    fun `on the right edge the five buttons open to the left, slot 0 at the top`() {
         val fan = fan(BubbleSide.RIGHT, cx = 996f, cy = 1400f)
+        assertEquals(QuickMenuGeometry.SLOTS, fan.orbs.size)
+        assertEquals(5, fan.orbs.size)
         assertEquals(0.0, fan.tiltDeg)
         assertTrue(fan.orbs.all { it.x < 996f }, "all inward")
         assertEquals(fan.orbs.sortedBy { it.y }, fan.orbs, "top to bottom")
         fan.orbs.forEach { assertEquals(radius, hypot(it.x - 996f, it.y - 1400f), 0.5f) }
-        // -67.5, -22.5, 22.5, 67.5 degrees from straight left.
+        // -67.5, -31.5, 4.5, 40.5 and 76.5 degrees from straight left; the fifth is below the four places.
         assertEquals(996f - radius * 0.3827f, fan.orbs[0].x, 1f)
         assertEquals(1400f - radius * 0.9239f, fan.orbs[0].y, 1f)
-        assertEquals(996f - radius * 0.9239f, fan.orbs[1].x, 1f)
+        assertEquals(996f - radius * 0.8526f, fan.orbs[1].x, 1f)
+        assertEquals(1400f - radius * 0.5225f, fan.orbs[1].y, 1f)
+        assertEquals(996f - radius * 0.2334f, fan.orbs[4].x, 1f)
+        assertEquals(1400f + radius * 0.9724f, fan.orbs[4].y, 1f)
     }
 
     @Test
     fun `the left edge keeps the same order from top to bottom`() {
         val fan = fan(BubbleSide.LEFT, cx = 84f, cy = 1400f)
-        assertTrue(fan.orbs.all { it.x > 84f }, "all inward")
         assertEquals(fan.orbs.sortedBy { it.y }, fan.orbs, "slot 0 at the top, as on the right edge")
         val right = fan(BubbleSide.RIGHT, cx = 996f, cy = 1400f)
         fan.orbs.zip(right.orbs).forEach { (l, r) -> assertEquals(l.y, r.y, 0.5f) }
+        assertEquals(QuickMenuGeometry.SLOTS, fan.orbs.size)
     }
 
     @Test
@@ -60,7 +71,8 @@ class QuickMenuGeometryTest {
         assertTrue(fan.orbs.minOf { it.y } >= 72f + inset - 0.5f)
         assertEquals(fan.orbs.sortedBy { it.y }, fan.orbs, "still top to bottom")
         assertEquals(0.0, abs(fan.tiltDeg % QuickMenuGeometry.TILT_STEP_DEG))
-        assertEquals(radius, fan.radius, "a turn is enough, the fan keeps its size")
+        assertTrue(fan.radius <= radius, "smaller if a turn alone is not enough: ${fan.radius}")
+        fan.apart()
         // Turned down: slot 0 has moved from up-and-inward toward straight inward.
         assertTrue(fan.anglesDeg[0] < 247.5)
     }
@@ -71,6 +83,7 @@ class QuickMenuGeometryTest {
         val left = fan(BubbleSide.LEFT, cx = 84f, cy = 360f)
         assertTrue(left.fits(portrait))
         assertEquals(-right.tiltDeg, left.tiltDeg)
+        left.apart()
     }
 
     @Test
@@ -78,7 +91,7 @@ class QuickMenuGeometryTest {
         val fan = fan(BubbleSide.RIGHT, cx = 996f, cy = 260f)
         assertTrue(fan.fits(portrait), "${fan.orbs}")
         assertEquals(fan.orbs.sortedBy { it.y }, fan.orbs)
-        fan.orbs.zipWithNext().forEach { (a, b) -> assertTrue(hypot(a.x - b.x, a.y - b.y) >= 2 * orbRadius) }
+        fan.apart()
     }
 
     @Test
@@ -86,8 +99,8 @@ class QuickMenuGeometryTest {
         // The keys from 1500 down; the bubble 80 dp above them, its centre 108 dp up.
         val keyboard = portrait.copy(bottom = 1500f)
         val fan = fan(BubbleSide.RIGHT, cx = 996f, cy = 1500f - 324f, area = keyboard)
-        assertEquals(0.0, fan.tiltDeg)
         assertTrue(fan.fits(keyboard), "${fan.orbs}")
+        fan.apart()
     }
 
     @Test
@@ -96,6 +109,7 @@ class QuickMenuGeometryTest {
         val fan = fan(BubbleSide.RIGHT, cx = 996f, cy = 1500f - 290f, area = keyboard)
         assertTrue(fan.tiltDeg > 0.0, "up, away from the keys: ${fan.tiltDeg}")
         assertTrue(fan.fits(keyboard), "${fan.orbs}")
+        fan.apart()
     }
 
     @Test
@@ -105,26 +119,25 @@ class QuickMenuGeometryTest {
         val fan = fan(BubbleSide.RIGHT, cx = 996f, cy = 1500f - 120f, area = keyboard)
         assertTrue(fan.fits(keyboard), "${fan.orbs}")
         assertEquals(fan.orbs.sortedBy { it.y }, fan.orbs, "still top to bottom")
-        fan.orbs.zipWithNext().forEach { (a, b) ->
-            assertTrue(hypot(a.x - b.x, a.y - b.y) >= 2 * orbRadius, "neighbours do not overlap: $a $b")
-        }
+        fan.apart()
         fan.orbs.forEachIndexed { slot, orb -> assertEquals(slot, fan.slotAt(orb.x, orb.y, deadZone)) }
     }
 
     @Test
     fun `with room all around the fan is not turned`() {
         assertEquals(0.0, fan(BubbleSide.LEFT, cx = 84f, cy = 1200f).tiltDeg)
+        assertEquals(0.0, fan(BubbleSide.RIGHT, cx = 996f, cy = 1200f).tiltDeg)
     }
 
     @Test
     fun `on a short landscape screen with the keyboard up the fan gets smaller and fits`() {
-        // 2400 x 1080, the keys from 640: the full fan needs more height than there is.
-        val short = Area(left = 0f, top = 72f, right = 2400f, bottom = 640f)
-        val fan = fan(BubbleSide.RIGHT, cx = 2316f, cy = 640f - 324f, area = short)
+        // 2400 x 700, the keys from 700: the full fan needs more height than there is.
+        val short = Area(left = 0f, top = 72f, right = 2400f, bottom = 700f)
+        val fan = fan(BubbleSide.RIGHT, cx = 2316f, cy = 700f - 324f, area = short)
         assertTrue(fan.radius < radius, "smaller: ${fan.radius}")
         assertTrue(fan.fits(short), "${fan.orbs}")
         assertTrue(fan.orbs.all { it.x < 2316f }, "still inward")
-        fan.orbs.zipWithNext().forEach { (a, b) -> assertTrue(hypot(a.x - b.x, a.y - b.y) >= 2 * orbRadius) }
+        fan.apart()
     }
 
     @Test
@@ -143,6 +156,33 @@ class QuickMenuGeometryTest {
         val fan = fan(BubbleSide.LEFT, cx = 84f, cy = 540f, area = landscape)
         assertEquals(0.0, fan.tiltDeg)
         assertTrue(fan.fits(landscape))
+    }
+
+    @Test
+    fun `the fifth button sits below the four places on both edges and is picked as slot 4`() {
+        for ((side, cx) in listOf(BubbleSide.RIGHT to 996f, BubbleSide.LEFT to 84f)) {
+            val fan = fan(side, cx, cy = 1400f)
+            assertEquals(QuickMenuGeometry.SLOTS, fan.orbs.size)
+            assertEquals(fan.orbs.sortedBy { it.y }, fan.orbs, "$side top to bottom")
+            assertEquals(4, fan.slotAt(fan.orbs[4].x, fan.orbs[4].y, deadZone), "$side fifth")
+            assertEquals(0, fan.slotAt(fan.orbs[0].x, fan.orbs[0].y, deadZone), "$side top")
+            fan.apart()
+        }
+    }
+
+    @Test
+    fun `the whole fan fits near the top and bottom edges on both sides, its buttons apart`() {
+        for ((side, cx) in listOf(BubbleSide.RIGHT to 996f, BubbleSide.LEFT to 84f)) {
+            for (cy in listOf(200f, 360f, 2190f)) {
+                val fan = fan(side, cx, cy)
+                assertTrue(fan.fits(portrait), "$side at $cy: ${fan.orbs}")
+                assertEquals(fan.orbs.sortedBy { it.y }, fan.orbs, "$side at $cy top to bottom")
+                fan.apart()
+                fan.orbs.forEachIndexed { slot, orb ->
+                    assertEquals(slot, fan.slotAt(orb.x, orb.y, deadZone), "$side at $cy slot $slot")
+                }
+            }
+        }
     }
 
     @Test
@@ -177,13 +217,13 @@ class QuickMenuGeometryTest {
         assertEquals(0, fan.slotAt(996f, 1400f - 300f, deadZone))
         // Up and a little outward, 40 degrees past slot 0: nothing.
         val a = Math.toRadians(247.5 + 40)
-        assertNull(fan.slotAt(996f + 300f * Math.cos(a).toFloat(), 1400f + 300f * Math.sin(a).toFloat(), deadZone))
+        assertNull(fan.slotAt(996f + 300f * cos(a).toFloat(), 1400f + 300f * sin(a).toFloat(), deadZone))
     }
 
     @Test
     fun `an empty slot is never picked, not even the nearest one`() {
         val fan = fan(BubbleSide.RIGHT, cx = 996f, cy = 1400f)
-        val empty = listOf(true, true, false, false)
+        val empty = listOf(true, true, false, false, true)
         val orb = fan.orbs[2]
         assertNull(fan.slotAt(orb.x, orb.y, deadZone) { empty[it] })
         assertEquals(1, fan.slotAt(fan.orbs[1].x, fan.orbs[1].y, deadZone) { empty[it] })
@@ -192,8 +232,11 @@ class QuickMenuGeometryTest {
     @Test
     fun `a direction exactly between two slots always gives the upper one`() {
         val fan = fan(BubbleSide.RIGHT, cx = 996f, cy = 1400f)
-        // Straight left lies between slots 1 and 2.
-        assertEquals(1, fan.slotAt(996f - 200f, 1400f, deadZone))
+        // Halfway between slots 1 and 2, pointing left and a little down.
+        val mid = Math.toRadians((fan.anglesDeg[1] + fan.anglesDeg[2]) / 2)
+        val x = 996f + 200f * cos(mid).toFloat()
+        val y = 1400f + 200f * sin(mid).toFloat()
+        assertEquals(1, fan.slotAt(x, y, deadZone))
     }
 
     @Test

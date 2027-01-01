@@ -227,7 +227,7 @@ open class Screenshots {
     @Config(qualifiers = LISTING)
     fun engines() = shoot("4-engines", SettingsPage.RECOGNITION.title()) {
         RecognitionScreen(
-            settings = settings, hasKeyFor = { true }, medianWaitMs = stats.medianWaitMs,
+            settings = settings, hasKeyFor = { true }, medianWaitMs = stats.medianWaitMs, phoneModelReady = true,
             onUpdateSettings = {}, onOpenEngine = {}, onOpenFallback = {},
         )
     }

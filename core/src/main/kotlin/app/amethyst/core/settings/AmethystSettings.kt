@@ -349,6 +349,13 @@ data class AmethystSettings(
     val privacy: PrivacySettings = PrivacySettings(),
     /** Sending the app's event log to a server of the user's. Absent in older settings: off. */
     val logs: LogUploadSettings = LogUploadSettings(),
+    /**
+     * Recognize on this phone only: a model on the phone hears every dictation, whatever is
+     * the active speech recognition and an app's own - never a server, never Android's
+     * recognizer ([app.amethyst.core.engine.EngineRouting.decide]). The server stays configured
+     * for when this is switched off. Absent in older settings: off - no new schema version needed.
+     */
+    val phoneOnly: Boolean = false,
 ) {
     val activeEngine: EngineConfig?
         get() = engines.firstOrNull { it.id == activeEngineId }
@@ -408,6 +415,7 @@ data class AmethystSettings(
          * defaults. Nor did the "Advanced settings" switch ([ui]): absent, it decodes to on
          * (settings from before it), and a new install starts with it off ([defaults]).
          * Nor did light and dark ([UiSettings.theme]): absent, it follows the phone.
+         * Nor did "recognize on this phone only" ([phoneOnly]): absent, it decodes to off.
          * 16: Parakeet is called "Parakeet (local)", without the architecture's "TDT", and the
          * shortest part of a dictation recognized in parts ([CaptureSettings.chunkMinMs]) is no
          * longer on screen: a value set there goes back to each engine's own.
@@ -662,8 +670,14 @@ data class StoredCatalog(
      * until the next fetch replaces the list.
      */
     val audio: List<String> = listOf(AmberCatalog.AUDIO_WAV),
+    /**
+     * Whether it takes a recording while it is made ([AmberCatalog.live]); a list stored before
+     * the field existed says no. Goes once the server answered the live route with 404 or 405
+     * ([app.amethyst.core.engine.AmberCatalogs.liveRefused]), until the next fetch replaces the list.
+     */
+    val live: Boolean = false,
 ) {
-    fun toCatalog(): AmberCatalog = AmberCatalog(service, version, speech.map { it.toChoice() }, cleanup.map { it.toChoice() }, audio)
+    fun toCatalog(): AmberCatalog = AmberCatalog(service, version, speech.map { it.toChoice() }, cleanup.map { it.toChoice() }, audio, live)
 
     /** Fetched from [baseUrl], however it is spelled now. */
     fun isFor(baseUrl: String?): Boolean =
@@ -677,6 +691,7 @@ data class StoredCatalog(
             speech = catalog.speech.map(StoredModel::of),
             cleanup = catalog.cleanup.map(StoredModel::of),
             audio = catalog.audio,
+            live = catalog.live,
         )
     }
 }

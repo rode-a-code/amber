@@ -64,6 +64,7 @@ import app.amethyst.core.settings.AmethystSettings
 import app.amethyst.core.settings.AppCleanupMode
 import app.amethyst.core.settings.AppEngineMode
 import app.amethyst.core.settings.AppProfile
+import app.amethyst.core.settings.EngineConfig
 import app.amethyst.core.stats.StatsSummary
 import app.amethyst.core.update.UpdateNotice
 import app.amethyst.dictation.DictationState
@@ -74,6 +75,7 @@ import app.amethyst.ui.DictateOrb
 import app.amethyst.ui.GhostButton
 import app.amethyst.ui.recognitionRowName
 import app.amethyst.ui.Hint
+import app.amethyst.ui.Inset
 import app.amethyst.ui.NavRow
 import app.amethyst.ui.PageGutter
 import app.amethyst.ui.PrimaryButton
@@ -88,6 +90,7 @@ import app.amethyst.ui.SetupState
 import app.amethyst.ui.PendingModel
 import app.amethyst.ui.PendingModelNote
 import app.amethyst.ui.StatusRow
+import app.amethyst.ui.ToggleRow
 import app.amethyst.ui.TrustBadge
 import app.amethyst.ui.onboarding.LanguagePackNote
 import app.amethyst.ui.onboarding.LanguagePackWatch
@@ -163,6 +166,11 @@ fun HomeScreen(
     checkLanguagePack: suspend () -> LanguagePack? = { null },
     /** Whether the phone has a recognizer of Android's; null while it is read. */
     androidRecognizer: Boolean? = null,
+    /** The model on the phone that hears every dictation while "recognize on this phone only" is on; null while it is off. */
+    phoneEngine: EngineConfig? = null,
+    /** A speech model is downloaded on the phone: "on this phone only" can be switched on. */
+    phoneModelReady: Boolean = false,
+    onPhoneOnly: (Boolean) -> Unit = {},
     /** Opens the maker's extra battery step ([SwitchOnPlan.batteryExtra]); no return is watched. */
     onOpenBatteryExtra: (SwitchOnStep) -> Unit = {},
     /** That step marked done: its row goes for good. */
@@ -219,7 +227,10 @@ fun HomeScreen(
         }
         if (others.alsoOn.isNotEmpty()) OtherAmbersCard(others.alsoOn, actions.openAccessibilityList)
 
-        EngineGroup(settings, onOpenRecognition, onOpenCleanup, nothingRecognizes = FirstRun.nothingRecognizes(settings, androidRecognizer))
+        EngineGroup(
+            settings, onOpenRecognition, onOpenCleanup, phoneEngine, phoneModelReady, onPhoneOnly,
+            nothingRecognizes = FirstRun.nothingRecognizes(settings, androidRecognizer),
+        )
 
         // Said here too: someone who skipped the introduction never saw its last step.
         if (pending != null) PendingModelNote(pending, Modifier.padding(start = 12.dp, end = 12.dp, top = 12.dp))
@@ -351,10 +362,20 @@ private fun OrbArea(
 
 /**
  * Which engine dictates and where the voice goes, and below it who tidies the text when anyone
- * does - it may go further than the recording. Each row leads to its own choice.
+ * does - it may go further than the recording. Each row leads to its own choice. Under the
+ * recognition: the switch that keeps every dictation on this phone, which leaves the active one
+ * configured for when it is turned off.
  */
 @Composable
-private fun EngineGroup(settings: AmethystSettings, onOpenRecognition: () -> Unit, onOpenCleanup: () -> Unit, nothingRecognizes: Boolean) {
+private fun EngineGroup(
+    settings: AmethystSettings,
+    onOpenRecognition: () -> Unit,
+    onOpenCleanup: () -> Unit,
+    phoneEngine: EngineConfig?,
+    phoneModelReady: Boolean,
+    onPhoneOnly: (Boolean) -> Unit,
+    nothingRecognizes: Boolean,
+) {
     val active = settings.activeEngine
     val cleanup = settings.cleanupSummary(badged = true)
     val cleanupEngine = settings.cleanupEngine()
@@ -372,6 +393,8 @@ private fun EngineGroup(settings: AmethystSettings, onOpenRecognition: () -> Uni
             // Android's recognition where it may send the voice to its maker - the quick setup
             // picks it where no model fits: said, not only badged, with the way to another a tap away.
             summary = when {
+                // On this phone only, the voice goes nowhere: the badge says so, the name says whose model hears.
+                phoneEngine != null -> stringResource(R.string.home_phone_only, recognitionRowName(phoneEngine))
                 // Said before anything about where the voice goes: nothing recognizes at all.
                 nothingRecognizes -> stringResource(R.string.home_no_recognition)
                 active.mayGoToMaker() -> stringResource(R.string.home_android_leaves)
@@ -380,9 +403,20 @@ private fun EngineGroup(settings: AmethystSettings, onOpenRecognition: () -> Uni
             // Said in full, at any font size: the way out is the last words.
             summaryMaxLines = Int.MAX_VALUE,
             icon = AmberIcons.Mic,
-            titleColor = if (active == null || nothingRecognizes) AmberPalette.Error else AmberPalette.Text,
-            below = active?.let { { TrustBadge(it.trustLevelForDisplay()) } },
+            titleColor = if (phoneEngine == null && (active == null || nothingRecognizes)) AmberPalette.Error else AmberPalette.Text,
+            below = (phoneEngine ?: active)?.let { { TrustBadge(it.trustLevelForDisplay()) } },
             onClick = onOpenRecognition,
+        )
+        RowDivider()
+        // Off stays possible without a model: only on needs one.
+        ToggleRow(
+            label = stringResource(R.string.phone_only),
+            description = stringResource(if (settings.phoneOnly || phoneModelReady) R.string.phone_only_note else R.string.phone_only_no_model_note),
+            checked = settings.phoneOnly,
+            onChange = onPhoneOnly,
+            enabled = settings.phoneOnly || phoneModelReady,
+            // Among the group's rows, which pad themselves: as tall as they are.
+            modifier = Modifier.padding(horizontal = Inset, vertical = 10.dp),
         )
         if (ownEngineWeakest != null) {
             RowDivider()

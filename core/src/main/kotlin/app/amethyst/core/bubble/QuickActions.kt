@@ -55,6 +55,15 @@ enum class QuickAction(private val phases: Set<QuickPhase>) {
     CLEANUP_ON_HERE(setOf(QuickPhase.IDLE)),
     HIDE_HERE(setOf(QuickPhase.IDLE)),
 
+    /**
+     * Switches "recognize on this phone only" on and off
+     * ([app.amethyst.core.settings.AmethystSettings.phoneOnly]): a model on the phone hears
+     * every dictation instead of the active speech recognition, which stays configured. It
+     * holds the fifth place of the idle fan, shown as on or off by the setting.
+     */
+    PHONE_ONLY_ON(setOf(QuickPhase.IDLE)),
+    PHONE_ONLY_OFF(setOf(QuickPhase.IDLE)),
+
     /** Opens Amber's main screen. */
     OPEN_AMBER(setOf(QuickPhase.IDLE)),
 
@@ -118,6 +127,9 @@ enum class QuickOff {
 
     /** Android's speech recognition holds the microphone, or the run is a command. */
     CANNOT_PAUSE,
+
+    /** No speech model is downloaded on the phone, so there is nothing to recognize with on the phone only. */
+    NO_PHONE_MODEL,
 }
 
 /** What the menu is built from, taken once when it opens. */
@@ -145,38 +157,50 @@ data class QuickMenuContext(
     val paused: Boolean = false,
     /** A failed dictation's recording is kept for "Try again" ([app.amethyst.core.dictation.KeptDictation]). */
     val keptRecording: Boolean = false,
+    /** "Recognize on this phone only" is on ([app.amethyst.core.settings.AmethystSettings.phoneOnly]). */
+    val phoneOnly: Boolean = false,
+    /** A speech model is downloaded on the phone ([app.amethyst.core.engine.EngineRouting.anyPhoneModelReady]): the switch can be turned on. */
+    val phoneModelReady: Boolean = false,
 )
 
 /**
  * Which action sits in which slot of the quick menu ([QuickMenuGeometry]: slot 0 at the top,
- * slot 3 at the bottom, on both edges). Cancel keeps the top slot from listening to working;
- * a slot keeps its place whether its action can run or not, and an unused slot stays empty,
- * so a place never moves under the thumb.
+ * slot 3 at the bottom of the four places, slot 4 below them on both edges). Cancel keeps the
+ * top slot from listening to working; a slot keeps its place whether its action can run or
+ * not, and an unused slot stays empty, so a place never moves under the thumb.
  */
 object QuickActions {
 
     /**
-     * The four slots for [context]. While idle they follow [idleLayout] ([QuickMenuLayout.idle]:
-     * the user's own order, or today's four); listening and working are fixed. While a failed
-     * dictation's recording is kept, "Try again" takes the top place - whatever the layout puts
-     * there, the user's own as today's - and gives it back once the recording is gone; the other
-     * places stay where they are. Today's top place is "Insert again", which has nothing new to
-     * insert after a recognition that failed.
+     * The [QuickMenuGeometry.SLOTS] slots for [context]: the idle menu's first
+     * [QuickMenuLayout.PLACES] follow [idleLayout] ([QuickMenuLayout.idle]: the user's own
+     * order, or today's four), and its fifth place always holds the "Phone only" switch, also
+     * with no model on the phone ready (then greyed, [QuickOff.NO_PHONE_MODEL]). Listening and
+     * working are fixed, their fifth place empty. While a failed dictation's recording is kept,
+     * "Try again" takes the top place - whatever the layout puts there, the user's own as
+     * today's - and gives it back once the recording is gone; the other places stay where they
+     * are. Today's top place is "Insert again", which has nothing new to insert after a
+     * recognition that failed.
      */
     fun slots(context: QuickMenuContext, idleLayout: List<QuickMenuItem?> = QuickMenuLayout.DEFAULT_IDLE): List<QuickSlot?> = when (context.phase) {
         QuickPhase.IDLE -> List(QuickMenuGeometry.SLOTS) { i ->
-            if (i == TRY_AGAIN_PLACE && context.keptRecording) QuickSlot(QuickAction.TRY_AGAIN, true)
-            else idleLayout.getOrNull(i)?.let { idleSlot(it, context) }
+            when {
+                i == TRY_AGAIN_PLACE && context.keptRecording -> QuickSlot(QuickAction.TRY_AGAIN, true)
+                i == QuickMenuLayout.PLACES -> slot(if (context.phoneOnly) QuickAction.PHONE_ONLY_OFF else QuickAction.PHONE_ONLY_ON, context)
+                else -> idleLayout.getOrNull(i)?.let { idleSlot(it, context) }
+            }
         }
         QuickPhase.RECORDING -> listOf(
             slot(QuickAction.CANCEL, context),
             slot(QuickAction.SEND_WITHOUT_CLEANUP, context),
             slot(QuickAction.START_OVER, context),
             slot(if (context.paused) QuickAction.RESUME else QuickAction.PAUSE, context),
+            null,
         )
         QuickPhase.WORKING -> listOf(
             slot(QuickAction.CANCEL, context),
             slot(QuickAction.KEEP_AS_RECOGNIZED, context),
+            null,
             null,
             null,
         )
@@ -235,7 +259,9 @@ object QuickActions {
             else -> null
         }
         QuickAction.PAUSE -> if (context.canPause) null else QuickOff.CANNOT_PAUSE
-        QuickAction.OPEN_AMBER, QuickAction.TRY_AGAIN, QuickAction.CANCEL, QuickAction.START_OVER, QuickAction.RESUME -> null
+        // On needs a model on the phone; off is always possible.
+        QuickAction.PHONE_ONLY_ON -> if (context.phoneModelReady) null else QuickOff.NO_PHONE_MODEL
+        QuickAction.OPEN_AMBER, QuickAction.TRY_AGAIN, QuickAction.CANCEL, QuickAction.START_OVER, QuickAction.RESUME, QuickAction.PHONE_ONLY_OFF -> null
     }
 
     /**

@@ -6,6 +6,7 @@
     <string name="home_own_cleanup">Own cleanup model</string>
     <string name="home_own_cleanup_in">In %1$s</string>
     <string name="home_own_recognition">Own speech recognition</string>
+    <string name="home_phone_only">On this phone only: %1$s</string>
     <string name="dismiss">Dismiss</string>
     <string name="installs_over">Installs over this version. Your settings are kept.</string>
     <string name="other_ambers_title">%1$d bubbles are on</string>

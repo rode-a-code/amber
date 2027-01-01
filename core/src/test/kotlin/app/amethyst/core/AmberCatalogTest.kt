@@ -428,6 +428,62 @@ class AmberCatalogTest {
         assertTrue(decoded.withEngine(decoded.engines.single()).serverCatalogs.isEmpty(), "dropped on the next save")
     }
 
+    // --- a recording while it is made (`amber.live`) ---
+
+    @Test
+    fun `a server that takes recordings while they are made says so in its list`() {
+        assertFalse(pc.live, "the phone API contract's example does not")
+        val live = assertNotNull(AmberCatalog.parse("""{"data":[{"id":"t","amber":{"kind":"speech"}}],"amber":{"service":"amber-server","version":"1.2.0","audio":["wav","opus"],"live":true}}"""))
+        assertTrue(live.live)
+        assertTrue(live.takesLive)
+        // Only with Opus: the stream is Ogg Opus. Anything but true is not.
+        assertFalse(assertNotNull(AmberCatalog.parse("""{"data":[],"amber":{"service":"amber-server","live":true}}""")).takesLive)
+        assertFalse(assertNotNull(AmberCatalog.parse("""{"data":[],"amber":{"service":"amber-server","live":"yes"}}""")).live)
+    }
+
+    @Test
+    fun `live comes through the stored catalog, both ways and as stored`() {
+        val live = pc.copy(live = true, audio = listOf(AmberCatalog.AUDIO_WAV, AmberCatalog.AUDIO_OPUS))
+        val stored = StoredCatalog.of(own.baseUrl!!, live)
+        assertTrue(stored.live)
+        assertEquals(live, stored.toCatalog())
+        val encoded = Json.encodeToString(StoredCatalog.serializer(), stored)
+        assertTrue("\"live\":true" in encoded, encoded)
+        assertEquals(stored, Json.decodeFromString<StoredCatalog>(encoded))
+        // A list stored before the field existed takes none.
+        assertFalse(Json.decodeFromString<StoredCatalog>("""{"address":"x","service":"amber-pc"}""").live)
+    }
+
+    @Test
+    fun `the app streams only to an own server whose list says live and opus`() {
+        val stored = StoredCatalog.of(own.baseUrl!!, pc.copy(live = true, audio = listOf(AmberCatalog.AUDIO_WAV, AmberCatalog.AUDIO_OPUS)))
+        val settings = withOwn.copy(serverCatalogs = mapOf(own.id to stored))
+        assertTrue(AmberCatalogs.isLive(settings, own))
+        assertFalse(AmberCatalogs.isLive(withOwn, own), "no list: nothing says so")
+        assertFalse(AmberCatalogs.isLive(settings, own.copy(baseUrl = "http://192.168.1.30:9000/v1")), "another address")
+        assertFalse(AmberCatalogs.isLive(settings.copy(serverCatalogs = mapOf(own.id to StoredCatalog.of(own.baseUrl!!, pc))), own), "a list without live")
+        assertFalse(
+            AmberCatalogs.isLive(settings.copy(serverCatalogs = mapOf(own.id to stored.copy(audio = listOf(AmberCatalog.AUDIO_WAV)))), own),
+            "live without Opus",
+        )
+    }
+
+    @Test
+    fun `a refused live route clears live, a refused compressed upload keeps it`() {
+        val stored = StoredCatalog.of(own.baseUrl!!, pc.copy(live = true, audio = listOf(AmberCatalog.AUDIO_WAV, AmberCatalog.AUDIO_OPUS)))
+        val settings = withOwn.copy(serverCatalogs = mapOf(own.id to stored))
+        assertTrue(AmberCatalogs.compressionRefused(settings, own.id, own.baseUrl!!).serverCatalogs.getValue(own.id).live)
+
+        val cleared = AmberCatalogs.liveRefused(settings, own.id, own.baseUrl!!)
+        val after = cleared.serverCatalogs.getValue(own.id)
+        assertFalse(after.live)
+        assertTrue(after.toCatalog().takesOpus, "only live goes: the upload stays compressed")
+        assertFalse(AmberCatalogs.isLive(cleared, own))
+        assertSame(cleared, AmberCatalogs.liveRefused(cleared, own.id, own.baseUrl!!), "nothing to clear twice")
+        assertSame(settings, AmberCatalogs.liveRefused(settings, own.id, "http://192.168.1.30:9000/v1"), "an address the engine has left")
+        assertSame(settings, AmberCatalogs.liveRefused(settings, "gone", own.baseUrl!!), "an engine that is gone")
+    }
+
     @Test
     fun `a forced fetch waits for one already running`() {
         val throttle = CatalogThrottle(intervalMs = 60_000) { 0L }

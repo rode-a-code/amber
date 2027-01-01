@@ -105,8 +105,10 @@ class EngineFactory(
                         },
                         amberServer = AmberCatalogs.isAmber(settings(), config),
                         // Its usual time as the progress ring expects it, under the dictation's key:
-                        // the answer is given up at three times that after the upload.
-                        expectedMs = { audioMs -> estimate().expectedMs("${config.id}/${config.modelId}", audioMs, SERVER_RATE, SERVER_OVERHEAD_MS) },
+                        // the answer is given up at three times that after the upload. Never less than
+                        // the typical time ([typicalServerMs]): what a phone learned of a quick server
+                        // must not cut the wait of a slow one short.
+                        expectedMs = { audioMs -> maxOf(estimate().expectedMs("${config.id}/${config.modelId}", audioMs, SERVER_RATE, SERVER_OVERHEAD_MS), typicalServerMs(audioMs)) },
                         // A server slower than three times that is taught how long it needs at least,
                         // so Try again waits longer instead of failing the same way.
                         onNoAnswer = { audioMs, waitedMs -> estimate().learnAtLeast("${config.id}/${config.modelId}", audioMs, waitedMs, SERVER_OVERHEAD_MS) },
@@ -250,11 +252,14 @@ class EngineFactory(
             ),
         )
 
-    private companion object {
+    companion object {
         /** A server's typical milliseconds of work per millisecond of audio, before dictations taught better. */
         const val SERVER_RATE = 0.08
 
         /** A server's fixed cost per request: the round trip. */
         const val SERVER_OVERHEAD_MS = 900L
+
+        /** What a server typically takes for [audioMs] of audio: the floor under whatever was learned. */
+        fun typicalServerMs(audioMs: Long): Long = SERVER_OVERHEAD_MS + (audioMs * SERVER_RATE).toLong()
     }
 }

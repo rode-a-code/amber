@@ -16,10 +16,11 @@ import android.view.animation.PathInterpolator
 import app.amethyst.core.bubble.BubbleSide
 import app.amethyst.core.bubble.QuickMenuGeometry
 import app.amethyst.core.bubble.QuickSlot
+import kotlin.math.abs
 
 /**
  * The quick menu, drawn over the whole screen in a window that takes no touches - the touch
- * stays with the bubble that was pressed. The screen dims a little; four small round buttons
+ * stays with the bubble that was pressed. The screen dims a little; small round buttons
  * fly out of the bubble to the places of [QuickMenuGeometry.Fan], each with its glyph
  * ([MenuGlyphs]) in amber on the raised surface. The lit one grows into an amber pill toward
  * the middle of the screen with its name in it, the others step back. An empty slot is a
@@ -183,7 +184,7 @@ class QuickMenuView(context: Context) : View(context) {
                 empty.alpha = (EMPTY_ALPHA * alpha).toInt()
                 canvas.drawCircle(x, y, orbRadius - empty.strokeWidth, empty)
             } else {
-                drawOrb(canvas, slot, x, y, h, alpha)
+                drawOrb(canvas, slot, x, y + h * clearance(fan.orbs, i), h, alpha)
             }
             canvas.restore()
         }
@@ -191,6 +192,24 @@ class QuickMenuView(context: Context) : View(context) {
         if (animated() && (closing != null || now - openedAt < OPEN_MS || heat.any { it.running(now) } || dim.running(now))) {
             postInvalidateOnAnimation()
         }
+    }
+
+    /**
+     * How far the grown pill of button [i] moves up or down so that it covers none of its
+     * neighbours: the pill grows toward the middle of the screen, over a button that sits that
+     * way and less than a button's height above or below - the top and the bottom one of the fan.
+     */
+    private fun clearance(orbs: List<QuickMenuGeometry.Point>, i: Int): Float {
+        val inward = if (side == BubbleSide.RIGHT) -1 else 1
+        val at = orbs[i]
+        var shift = 0f
+        for (other in orbs) {
+            if ((other.x - at.x) * inward <= 0f) continue
+            val dy = at.y - other.y
+            val need = orbRadius * 2 - abs(dy)
+            if (need > abs(shift)) shift = if (dy >= 0f) need else -need
+        }
+        return shift
     }
 
     /** One button, grown by [h] (0..1) into a pill toward the middle of the screen. */
@@ -281,7 +300,7 @@ class QuickMenuView(context: Context) : View(context) {
         private const val OUT_MS = 300L
         private const val STAGGER_MS = 26L
         private const val FADE_IN_MS = 140L
-        private const val OPEN_MS = OUT_MS + 3 * STAGGER_MS
+        private const val OPEN_MS = OUT_MS + (QuickMenuGeometry.SLOTS - 1) * STAGGER_MS
         private const val START_SCALE = 0.35f
         private const val HEAT_MS = 200L
         private const val DIM_OTHERS_MS = 140L

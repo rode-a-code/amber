@@ -28,7 +28,6 @@ import app.amethyst.Texts
 import app.amethyst.bubble.MenuGlyph
 import app.amethyst.bubble.MenuGlyphs
 import app.amethyst.bubble.glyph
-import app.amethyst.core.bubble.QuickMenuGeometry
 import app.amethyst.core.bubble.QuickMenuItem
 import app.amethyst.core.bubble.QuickMenuLayout
 import app.amethyst.core.settings.AmethystSettings
@@ -138,7 +137,7 @@ internal fun QuickMenuPicker(place: Int, layout: List<QuickMenuItem?>, onPick: (
 @Composable
 internal fun placeName(place: Int): String = when (place) {
     0 -> stringResource(R.string.quick_menu_place_top)
-    QuickMenuGeometry.SLOTS - 1 -> stringResource(R.string.quick_menu_place_bottom)
+    QuickMenuLayout.PLACES - 1 -> stringResource(R.string.quick_menu_place_bottom)
     else -> stringResource(R.string.quick_menu_place_n, place + 1)
 }
 

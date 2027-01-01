@@ -101,6 +101,7 @@ import app.amethyst.core.engine.EngineOption
 import app.amethyst.core.engine.EnginePresets
 import app.amethyst.core.engine.PhoneFacts
 import app.amethyst.core.engine.KeyBinding
+import app.amethyst.core.engine.ReadyFallback
 import app.amethyst.core.engine.ServerModels
 import app.amethyst.core.engine.Servers
 import app.amethyst.core.engine.sherpa.ParakeetModels
@@ -639,13 +640,29 @@ private fun AmethystScreens(
     // introduction - not on every start for everyone. And while the first run still fetches a
     // model for this phone: the small one that stands in, or the better one after it.
     val pendingOption = FirstRun.wanted(settings)
-    val watchModels = screen == Screen.Onboarding || screen is Screen.EngineDetail || pendingOption != null ||
+    // And for the "on this phone only" switch where it is shown, Home and the Speech
+    // recognition page - only with a model on the phone configured at all.
+    val anyPhoneModel = settings.engines.any(ModelDownloads::downloadsModel)
+    val phoneOnlyShown = anyPhoneModel && (screen == Screen.Home || (screen as? Screen.Page)?.page == SettingsPage.RECOGNITION)
+    val watchModels = screen == Screen.Onboarding || screen is Screen.EngineDetail || pendingOption != null || phoneOnlyShown ||
         settings.activeEngine?.let(ModelDownloads::downloadsModel) == true
     val parakeetStates = if (watchModels) graph.parakeetModels.states.collectAsStateWithLifecycle().value else emptyMap()
     // The introduction's Parakeet stays v3, its option and practice step go by that model's state.
     val parakeetState = parakeetStates[ParakeetModels.V3.id] ?: ParakeetState.Missing
     val whisperStates = if (watchModels) graph.whisperModels.states.collectAsStateWithLifecycle().value else emptyMap()
     val waitingFor = if (watchModels) graph.modelDownloads.waiting.collectAsStateWithLifecycle().value else null
+    // What "on this phone only" recognizes with, and whether its switch can be turned on: read
+    // from the model states above, so a download finishing turns the switch on.
+    val phoneEngine = if (phoneOnlyShown && settings.phoneOnly) {
+        remember(settings, parakeetStates, whisperStates) { EngineRouting.phoneEngine(settings, graph::modelReady) }
+    } else {
+        null
+    }
+    val phoneModelReady = if (phoneOnlyShown) {
+        remember(settings, parakeetStates, whisperStates) { EngineRouting.anyPhoneModelReady(settings, graph::modelReady) }
+    } else {
+        false
+    }
     val download = if (watchModels) {
         remember(settings.activeEngine, parakeetStates, whisperStates, waitingFor) {
             settings.activeEngine?.let(graph.modelDownloads::forEngine)
@@ -715,6 +732,7 @@ private fun AmethystScreens(
                 .filter {
                     // A recognizer that records the microphone itself takes no kept recording.
                     it.kind in setOf(EngineKind.LOCAL_SHERPA, EngineKind.WHISPER_CPP, EngineKind.OPENAI_COMPATIBLE) &&
+                        (!settings.phoneOnly || ReadyFallback.isLocal(it)) &&
                         EngineRouting.notUsable(it, { alias -> graph.secretStore.has(alias) }, graph::modelReady) == null
                 }
                 .map { HistoryRecognizer(it.id, Texts.recognitionRowName(context, it)) }
@@ -1003,6 +1021,9 @@ private fun AmethystScreens(
                                     },
                                     onStartTest = { graph.dictation.start(TriggerSource.IN_APP) },
                                     onStopTest = { graph.dictation.stop() },
+                                    phoneEngine = phoneEngine,
+                                    phoneModelReady = phoneModelReady,
+                                    onPhoneOnly = { on -> updateSettings { it.copy(phoneOnly = on) } },
                                     onOpenRecognition = { open(Screen.Page(SettingsPage.RECOGNITION)) },
                                     onOpenCleanup = { open(Screen.Page(SettingsPage.CLEANUP)) },
                                     onOpenStats = { open(Screen.Page(SettingsPage.STATS)) },
@@ -1052,6 +1073,7 @@ private fun AmethystScreens(
                                             settings = settings,
                                             hasKeyFor = { alias -> graph.secretStore.has(alias) },
                                             medianWaitMs = stats.medianWaitMs,
+                                            phoneModelReady = phoneModelReady,
                                             onUpdateSettings = ::updateSettings,
                                             onOpenEngine = { engineId -> open(Screen.EngineDetail(engineId)) },
                                             onOpenFallback = { open(Screen.Page(SettingsPage.FALLBACK)) },

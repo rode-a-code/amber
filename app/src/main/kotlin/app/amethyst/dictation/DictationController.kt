@@ -60,6 +60,7 @@ import app.amethyst.core.dictation.RecordingSpool
 import app.amethyst.core.dictation.NotInserted
 import app.amethyst.core.dictation.RunStop
 import app.amethyst.core.dictation.ScreenOff
+import app.amethyst.core.engine.AmberCatalogs
 import app.amethyst.core.engine.ChunkedTranscription
 import app.amethyst.core.engine.CleanupRouting
 import app.amethyst.core.engine.EngineKind
@@ -70,10 +71,12 @@ import app.amethyst.core.engine.Fallback
 import app.amethyst.core.engine.FallbackBlock
 import app.amethyst.core.engine.FallbackNotice
 import app.amethyst.core.engine.ListenCallbacks
+import app.amethyst.core.engine.LiveDictation
 import app.amethyst.core.engine.OpenAiCompatibleEngine
 import app.amethyst.core.engine.Problem
 import app.amethyst.core.engine.ReadyFallback
 import app.amethyst.core.engine.SelfCapturingSttEngine
+import app.amethyst.core.engine.ServerModelState
 import app.amethyst.core.engine.ServerModelWatch
 import app.amethyst.core.engine.Servers
 import app.amethyst.core.engine.SttEngine
@@ -82,6 +85,7 @@ import app.amethyst.core.engine.TranscribeOptions
 import app.amethyst.core.engine.TranscribeStage
 import app.amethyst.core.engine.TranscribeStages
 import app.amethyst.core.engine.WaitProgress
+import app.amethyst.core.engine.afterLiveAudio
 import app.amethyst.core.engine.sherpa.ParakeetEngine
 import app.amethyst.core.engine.sherpa.ParakeetModels
 import app.amethyst.core.engine.whisper.WhisperCppEngine
@@ -113,6 +117,8 @@ import app.amethyst.core.text.ScratchThat
 import app.amethyst.core.text.TranscriptNormalizer
 import app.amethyst.data.PhoneLocales
 import app.amethyst.engine.AndroidOnDeviceEngine
+import app.amethyst.engine.EngineFactory
+import app.amethyst.engine.LiveOpusEncoder
 import app.amethyst.engine.ModelDownloads
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -329,6 +335,20 @@ class DictationController(
     /** Warm-ups per server; one still running is joined, so rapid taps do not queue HEADs. */
     private val warmUps by lazy { ConnectionWarmUp.Pool(graph.appScope) }
 
+    /**
+     * This run's recording on its way to the user's own server while it is made, when the
+     * server takes that and nothing else stands by ([LiveDictation], [recordThenTranscribe]);
+     * null otherwise, and once the run ended. Each run also keeps its own, so a late end can
+     * never cancel a newer run's stream.
+     */
+    private val live = AtomicReference<LiveDictation?>(null)
+
+    /** Ends the run's shared stream to the server, if one runs, and lets go of it. */
+    private fun endLive() {
+        val streaming = synchronized(live) { live.getAndSet(null) }
+        streaming?.cancel()
+    }
+
     /** This run's server connection, opened while the user speaks; null for a model on the phone. */
     @Volatile
     private var connectionWarmUp: ConnectionWarmUp? = null
@@ -401,7 +421,7 @@ class DictationController(
      */
     private fun resetRunState(engineId: String?, handedOver: Boolean = false) {
         if (!handedOver) {
-            runSerial++
+            synchronized(live) { runSerial++ }
             retryForHistory = false
             skipCleanup = CompletableDeferred()
             fellBack = null
@@ -508,7 +528,14 @@ class DictationController(
             runInAmber = source == TriggerSource.IN_APP
             runPackage = targetApp()
         }
-        val routed = graph.engineFor(runPackage).engine
+        val engineDecision = graph.engineFor(runPackage)
+        val routed = engineDecision.engine
+        // "On this phone only" with no model on the phone: nothing hears it, so nothing is recorded.
+        if (engineDecision.noPhoneModel) {
+            notice(context.getString(R.string.toast_phone_only_no_model))
+            if (source == TriggerSource.PROXY_ACTIVITY) _state.value = DictationState.Idle
+            return
+        }
         // The engine chosen in the introduction may still be downloading: say so and record
         // nothing, rather than taking the words and failing - and never hand them to another engine.
         routed?.takeIf(ModelDownloads::downloadsModel)?.let(graph.modelDownloads::forEngine)?.let { download ->
@@ -657,8 +684,10 @@ class DictationController(
         if (state !is DictationState.Starting && state !is DictationState.Listening) return false
         if (_mode.value != RunMode.COMMAND) {
             _mode.value = RunMode.COMMAND
-            // A command is not a dictation: no entry in the history, nor its recording.
+            // A command is not a dictation: no entry in the history, nor its recording, nor
+            // the stream to the server - a command goes to its engine whole.
             deleteRunHistory()
+            endLive()
             capCommand()
         }
         return true
@@ -702,6 +731,8 @@ class DictationController(
         handover.cancel()
         // Its account goes into the run's trace while that is still this run's.
         runProbe?.stop()
+        // The stream to the server, if one runs, ends here: nothing more of the recording goes out.
+        endLive()
         // A history entry being transcribed again is not this dictation's: stopping leaves it.
         if (retranscribing) {
             job?.cancel()
@@ -1011,6 +1042,8 @@ class DictationController(
         var spool: SpoolWriter.Run? = null
         // This run's probe of its start field; stopped by its end at the latest.
         var probe: RunProbe? = null
+        // This run's stream to its server, when one runs - its own, for its end.
+        var ownLive: LiveDictation? = null
         try {
             val routing = graph.engineFor(runPackage)
             runRouting = routing
@@ -1018,7 +1051,9 @@ class DictationController(
             val engineConfig = routing.engine
             runEngineId = engineConfig?.id
             if (engineConfig == null) {
-                fail(say(R.string.dictation_no_engine), details = listOf("no engine selected"))
+                // On this phone only without a model on the phone: said as that, not as a missing choice.
+                if (routing.noPhoneModel) fail(say(R.string.toast_phone_only_no_model), details = listOf("on this phone only: no model on the phone"))
+                else fail(say(R.string.dictation_no_engine), details = listOf("no engine selected"))
                 return
             }
             engineId = engineConfig.id
@@ -1094,7 +1129,7 @@ class DictationController(
                             runHistoryTicket = graph.history.ticket()
                             spool = graph.spoolWriter.begin(SecurityMode.historyKeep(graph.loadedSettings.value))
                         }
-                        recordThenTranscribe(engine, engineConfig, options, source, estimateKey, appLabels, pause, limit, spool, serial, runStages)
+                        recordThenTranscribe(engine, engineConfig, options, source, estimateKey, appLabels, pause, limit, spool, serial, runStages) { ownLive = it }
                     }
                 } ?: run {
                     // The failure was already reported.
@@ -1208,6 +1243,12 @@ class DictationController(
             probe?.stop()
             if (runProbe === probe) runProbe = null
             retry?.let { graph.spoolWriter.released(it) }
+            // Whatever way the run ended, nothing of it streams on - its own stream only: a
+            // newer run may have begun while this one was unwinding.
+            ownLive?.let { streaming ->
+                streaming.cancel()
+                synchronized(live) { if (live.get() === streaming) live.set(null) }
+            }
         }
     }
 
@@ -1401,6 +1442,8 @@ class DictationController(
         /** This run's serial and stages, so a late callback changes no other run's. */
         serial: Int,
         runStages: TranscribeStages,
+        /** This run's stream to its server, once made; the run keeps its own reference. */
+        onLive: (LiveDictation?) -> Unit,
     ): Transcript? {
         _state.value = DictationState.Listening()
         loudness = LoudnessLog()
@@ -1425,6 +1468,34 @@ class DictationController(
         // recording alongside, so its text is there the moment the server fails or hangs.
         val prepared = if (_mode.value == RunMode.DICTATION && chunked == null) prepareFallback(engineConfig) else null
         val chunkSink = chunked ?: prepared?.chunks
+        // A dictation to the user's own sayEmber server that takes a recording while it is made,
+        // with no model on the phone standing by: the audio is streamed as it is kept
+        // ([LiveDictation]), so at the stop only the last page is left to send.
+        // Once a process, a server whose list says nothing of it is asked again: a list fetched
+        // before the server could is no answer ([AmberCatalogRefresher.refresh]).
+        if (engine is OpenAiCompatibleEngine && AmberCatalogs.isCandidate(engineConfig) && graph.settings.value.catalogFor(engineConfig)?.live != true &&
+            LIVE_LIST_ASKED.compareAndSet(false, true)
+        ) {
+            graph.amberCatalogs.refresh(engineConfig, force = true)
+        }
+        val live = if (_mode.value == RunMode.DICTATION && prepared == null && engine is OpenAiCompatibleEngine && AmberCatalogs.isLive(graph.settings.value, engineConfig)) {
+            startLive(engine, engineConfig)
+        } else {
+            null
+        }
+        onLive(live)
+        val current = synchronized(this.live) {
+            if (runSerial == serial) {
+                this.live.set(live)
+                true
+            } else {
+                false
+            }
+        }
+        if (!current) {
+            // A newer run began while this one was still setting up: its stream is not ours.
+            live?.cancel()
+        }
         // The sign that the longest recording is near, for a dictation; a command is short.
         var limitLeft: Float? = null
         microphoneOpening()
@@ -1449,17 +1520,31 @@ class DictationController(
                 inCall = phoneCall::on,
                 // The bubble's direct start: silence from it means the proxy activity is needed.
                 probeMs = MicrophoneRouter.startProbeMs(source),
-                onKept = spool?.let { it::frame },
+                // The recording on disk, when the history keeps one, and the stream to the server
+                // when there is one - fed the same kept frames either way.
+                onKept = if (live == null) {
+                    spool?.let { it::frame }
+                } else if (spool == null) {
+                    live::feed
+                } else {
+                    { frame: ShortArray, count: Int ->
+                        spool.frame(frame, count)
+                        live.feed(frame, count)
+                    }
+                },
             )
         } catch (e: Throwable) {
             chunked?.cancel()
             prepared?.drop()
+            live?.cancel()
             throw e
         } finally {
             microphoneClosed()
         }
         if (outcome !is AudioCapture.Outcome.Captured || outcome.chunks == 0) chunked?.cancel()
         if (outcome !is AudioCapture.Outcome.Captured) prepared?.drop()
+        // Nothing captured is nothing to stream; a captured recording's stream waits for its recognition.
+        if (outcome !is AudioCapture.Outcome.Captured) live?.cancel()
         // Its last part to the disk; the run's end decides whether it stays there ([SpoolWriter.ended]).
         spool?.recorded((outcome as? AudioCapture.Outcome.Captured)?.audio ?: (outcome as? AudioCapture.Outcome.Discarded)?.audio)
 
@@ -1575,11 +1660,122 @@ class DictationController(
                 // A command is heard by its engine alone; nothing prepared stands in for it. The
                 // prepared model is another engine than the command's: no need to wait for it.
                 if (command) prepared?.drop()
+                // A command goes to its engine whole; the stream was ended by the double tap.
+                if (command) live?.cancel()
                 // Kept for "Try again" should its recognition fail; a command is said again instead.
                 if (!command) runAudio = outcome.audio
-                return recognize(engine, options, outcome, chunked, prepared, command, estimateKey, appLabels, serial, runStages)
+                return recognize(engine, options, outcome, chunked, prepared, command, estimateKey, appLabels, serial, runStages, live)
             }
         }
+    }
+
+    /** The ring's steps ahead: the upload, when there is one, the recognition, and a dictation's cleanup. */
+    private fun ringSteps(upload: Boolean, uploadMs: Long, recognizeMs: Long, cleanupMs: Long?): Array<Pair<WaitProgress.Step, Long>> =
+        listOfNotNull(
+            (WaitProgress.Step.UPLOAD to uploadMs).takeIf { upload },
+            WaitProgress.Step.RECOGNIZE to recognizeMs,
+            cleanupMs?.let { WaitProgress.Step.CLEANUP to it },
+        ).toTypedArray()
+
+    /** The key a server's model load is learned under ([RecognitionEstimate], for no audio at all): per server. */
+    private fun serverLoadKey(config: EngineConfig): String = "load/${config.id}/server"
+
+    /** How long the server loads its speech model: what it took before, else the typical [SERVER_LOAD_MS]. */
+    private fun serverLoadMs(config: EngineConfig): Long = graph.recognitionEstimate.expectedMs(serverLoadKey(config), 0, 0.0, SERVER_LOAD_MS)
+
+    /** The key a phone model's load is learned under: per engine and model. */
+    private fun phoneLoadKey(config: EngineConfig): String = "load/${config.id}/${config.modelId}"
+
+    /** How long the model loads on the phone: what it took before, else the typical [MODEL_LOAD_MS]. */
+    private fun phoneLoadMs(config: EngineConfig): Long = graph.recognitionEstimate.expectedMs(phoneLoadKey(config), 0, 0.0, MODEL_LOAD_MS)
+
+    /**
+     * The wait for a server's answer, as [ServerModelWatch] sees it: while the server loads its
+     * model the stage says so and the ring re-plans with the load's expected time
+     * ([serverLoadMs]); how long the load took is learned, and the wait is then no measure of
+     * the recognition ([modelLoaded]). The state counts only once the recording is out and the
+     * answer is awaited ([awaiting]): before that, the stage is the upload's.
+     */
+    private inner class ServerWait(
+        private val config: EngineConfig,
+        private val wait: WaitProgress,
+        /** The recognition's expected milliseconds, as the ring plans them. */
+        private val recognizeMs: Long,
+        private val cleanupMs: Long?,
+        private val serial: Int,
+        private val runStages: TranscribeStages,
+    ) {
+        /** Set once the recording is out and the answer is awaited. */
+        val awaiting = AtomicBoolean(false)
+
+        /** The server loaded its model during the wait. */
+        val modelLoaded = AtomicBoolean(false)
+
+        // When the recognition is expected to end, and since when the model loads.
+        private val recognizeUntil = AtomicLong(SystemClock.elapsedRealtime() + recognizeMs)
+        private val loadingSince = AtomicLong(0L)
+        private val loadLearned = AtomicBoolean(false)
+
+        /** The recognition is expected to end [ms] from now: the wait begins, or begins again. */
+        fun expectEnd(ms: Long) {
+            recognizeUntil.set(SystemClock.elapsedRealtime() + ms)
+        }
+
+        /** The watch on the server, in [CoroutineScope]; null when there is no address to ask. */
+        fun watch(scope: CoroutineScope): Job? {
+            val apiRoot = config.baseUrl?.let(OpenAiCompatibleEngine::apiRoot) ?: return null
+            return scope.launch { ServerModelWatch(graph.httpTransport).watch(apiRoot, ::onState) }
+        }
+
+        /** What the server said of its model; from the watch's thread. */
+        private fun onState(model: ServerModelState) {
+            if (!awaiting.get()) return
+            enterStage(TranscribeStages.whileWaiting(model), serial, runStages, onPhone = false)
+            val now = SystemClock.elapsedRealtime()
+            if (model == ServerModelState.LOADING) {
+                modelLoaded.set(true)
+                if (loadingSince.compareAndSet(0L, now)) {
+                    // The load comes on top of the wait: the ring plans its expected time.
+                    val left = (recognizeUntil.get() - now).coerceAtLeast(1L)
+                    wait.plan(*ringSteps(upload = false, uploadMs = 0, recognizeMs = left + serverLoadMs(config), cleanupMs = cleanupMs))
+                }
+            } else {
+                // Loaded, and it took this long: learned for the next dictation.
+                loadingSince.getAndSet(0L).takeIf { it > 0L }?.let { learnLoad(now - it) }
+            }
+        }
+
+        /** The answer came, or the wait was given up: a load still running took at most as long as the wait since it began. */
+        fun ended() {
+            awaiting.set(false)
+            loadingSince.getAndSet(0L).takeIf { it > 0L }?.let { learnLoad(SystemClock.elapsedRealtime() - it) }
+            if (loadLearned.get()) graph.saveEstimates()
+        }
+
+        private fun learnLoad(tookMs: Long) {
+            graph.recognitionEstimate.learn(serverLoadKey(config), 0, tookMs, SERVER_LOAD_MS)
+            loadLearned.set(true)
+        }
+    }
+
+    /**
+     * The stream of this dictation's recording to the user's own server ([LiveDictation]), on
+     * the engine's own terms: the server transcribes finished pieces while the body still comes
+     * when "Recognize while you speak" is on ([CaptureSettings.chunking]), else once it ended.
+     * Null when this phone cannot encode - Android 9 - or its encoder did not start; then the
+     * recording goes up whole, as every dictation does.
+     */
+    private suspend fun startLive(engine: OpenAiCompatibleEngine, config: EngineConfig): LiveDictation? {
+        if (!LiveOpusEncoder.available()) return null
+        val live = engine.liveDictation(
+            scope = CoroutineScope(currentCoroutineContext()),
+            parts = graph.settings.value.capture.chunking,
+            encoderFactory = { sink -> LiveOpusEncoder(sink) },
+            sampleRate = PcmAudio.DEFAULT_SAMPLE_RATE,
+        )
+        if (live.start()) return live
+        Log.i(TAG, "live stream to ${config.id} not started: ${live.gaveUp?.technical}")
+        return null
     }
 
     /**
@@ -1620,6 +1816,8 @@ class DictationController(
         appLabels: () -> List<String>,
         serial: Int,
         runStages: TranscribeStages,
+        /** The stream to the server this dictation's recording went through while it was made; null for none. */
+        live: LiveDictation? = null,
     ): Transcript? {
         val ready = prepared.takeUnless { command }
         // Chunks only count for a dictation that made some.
@@ -1633,22 +1831,38 @@ class DictationController(
         }
         val caps = engine.capabilities
         val coldModel = trace?.modelWarm == false
-        val overheadMs = caps.overheadMs + if (coldModel) MODEL_LOAD_MS else 0L
         val estimate = graph.recognitionEstimate
+        // A model on the phone that is not in memory yet is loaded first: as long as that took
+        // before, learned around its warm-ups ([phoneLoadMs]), not a fixed guess.
+        val overheadMs = caps.overheadMs + if (coldModel) (runRouting?.engine?.let(::phoneLoadMs) ?: MODEL_LOAD_MS) else 0L
         val server = engine is OpenAiCompatibleEngine
+        // The recording went out while it was made ([LiveDictation]): nothing is left to upload,
+        // and the server transcribed its finished pieces already when "Recognize while you speak"
+        // is on, so only the last part is waited for. Its fallback is the whole upload.
+        val livePath = live != null
+        val liveParts = livePath && graph.settings.value.capture.chunking
         val uploadKey = "upload/$estimateKey"
-        val recognizeMs = estimate.expectedMs(estimateKey, pendingMs, caps.typicalRate, overheadMs)
+        val liveKey = "$estimateKey/live"
+        val livePartsKey = "$estimateKey/live-parts"
+        val wholeRecognizeMs = estimate.expectedMs(estimateKey, pendingMs, caps.typicalRate, overheadMs)
+        val recognizeMs = if (livePath) {
+            val audioMs = if (liveParts) minOf(pendingMs, LIVE_PARTS_AUDIO_MS) else pendingMs
+            // Never below the server's typical wait: the give-up deadline is that same maximum
+            // ([OpenAiCompatibleEngine.liveAnswerDeadlineMs]), so the ring ends no later than it.
+            maxOf(
+                estimate.expectedMs(if (liveParts) livePartsKey else liveKey, audioMs, EngineFactory.SERVER_RATE, EngineFactory.SERVER_OVERHEAD_MS),
+                EngineFactory.typicalServerMs(pendingMs),
+            )
+        } else {
+            wholeRecognizeMs
+        }
         val uploadMs = if (server) estimate.expectedMs(uploadKey, outcome.audio.durationMs, UPLOAD_RATE, 0) else 0L
         val cleanupMs = if (command) null else expectedCleanupMs(graph.settings.value, (outcome.audio.durationMs * CHARS_PER_AUDIO_MS).toLong(), fellBackFrom = null)
         // One ring from the release to the text in the field: upload, recognition, cleanup.
         val wait = WaitProgress(SystemClock::elapsedRealtime).also { this.wait = it }
-        wait.plan(
-            *listOfNotNull(
-                (WaitProgress.Step.UPLOAD to uploadMs).takeIf { server },
-                WaitProgress.Step.RECOGNIZE to recognizeMs,
-                cleanupMs?.let { WaitProgress.Step.CLEANUP to it },
-            ).toTypedArray(),
-        )
+        wait.plan(*ringSteps(upload = server && !livePath, uploadMs, recognizeMs, cleanupMs))
+        // The server's model state while the answer is awaited ([ServerWait]); none for a command.
+        val serverWait = if (server && !command) runRouting?.engine?.let { ServerWait(it, wait, recognizeMs, cleanupMs, serial, runStages) } else null
         // The bytes sent fill the upload's share; once they are out, the server recognizes.
         val uploadFrom = AtomicLong(0)
         val uploadTo = AtomicLong(0)
@@ -1661,6 +1875,9 @@ class DictationController(
                 if (total in 1..sent) {
                     uploadTo.compareAndSet(0, SystemClock.elapsedRealtime())
                     wait.begin(WaitProgress.Step.RECOGNIZE)
+                    // Out: the answer is awaited from now, and the server's model state counts.
+                    serverWait?.expectEnd(recognizeMs)
+                    serverWait?.awaiting?.set(true)
                 }
             },
         )
@@ -1674,31 +1891,58 @@ class DictationController(
         showWorking(serial, runStages, wait)
         if (!server && coldModel && ready == null) {
             enterStage(TranscribeStage.PHONE_LOADING_MODEL, serial, runStages, onPhone = true)
+            // How long that took is what the ring shows next time ([phoneLoadMs]).
+            val loadFrom = SystemClock.elapsedRealtime()
             engine.warmUp()
+            runRouting?.engine?.let { estimate.learn(phoneLoadKey(it), 0, SystemClock.elapsedRealtime() - loadFrom, MODEL_LOAD_MS) }
+            graph.saveEstimates()
         }
-        enterStage(if (server) TranscribeStage.SENDING else TranscribeStage.PHONE_TRANSCRIBING, serial, runStages, onPhone = if (server) false else true)
+        // A recording that went out while it was made is on the server already: it transcribes.
+        enterStage(
+            if (livePath) TranscribeStage.SERVER_TRANSCRIBING else if (server) TranscribeStage.SENDING else TranscribeStage.PHONE_TRANSCRIBING,
+            serial, runStages, onPhone = if (server) false else true,
+        )
         trace?.transcribingStarts()
         trace?.connection = connectionWarmUp?.describe()
-        val startedAt = SystemClock.elapsedRealtime()
+        var startedAt = SystemClock.elapsedRealtime()
         var passes = 1
         // The text prepared on the phone that stood in, and the engine that prepared it.
         var tookOver: Pair<ReadyFallback.Outcome.Local, EngineConfig>? = null
-        val result = coroutineScope {
-            // An Amber server is asked how its model is doing while its answer is awaited
-            // ([ServerModelWatch]) - once the recording is out, and only for as long as the
-            // request runs: cancelled with it, whatever it changes nothing of the outcome.
-            val watch = if (server && !command) {
-                val apiRoot = runRouting?.engine?.baseUrl?.let(OpenAiCompatibleEngine::apiRoot)
-                if (apiRoot == null) null else launch {
-                    ServerModelWatch(graph.httpTransport).watch(apiRoot) { model ->
-                        if (uploadTo.get() > 0) enterStage(TranscribeStages.whileWaiting(model), serial, runStages, onPhone = false)
-                    }
-                }
-            } else null
+        // The server answered the stream: its time is the live ring's measure, not a whole upload's after it.
+        var liveAnswered = false
+        val streamed = coroutineScope {
+            // The server is asked how its model is doing while its answer is awaited - only for
+            // as long as the request runs: cancelled with it, whatever it changes nothing of
+            // the outcome.
+            val watch = serverWait?.watch(this)
             try {
                 when {
                     chunks != null -> chunks.finish(outcome.tail, outcome.audio).also { trace?.chunks = chunks.chunkCount }
                     command -> recognizeCommand(engine, outcome.audio, options, appLabels).also { passes = it.passes }.result
+                    live != null -> {
+                        serverWait?.awaiting?.set(true)
+                        val answer = live.finish(outcome.audio.durationMs, (engine as OpenAiCompatibleEngine).liveAnswerDeadlineMs(outcome.audio.durationMs))
+                        if (answer != null) {
+                            liveAnswered = true
+                            answer
+                        } else {
+                            // Given up: the recording goes up whole, as every dictation does - and
+                            // from now, so the wait that failed teaches the upload's estimate nothing.
+                            val why = live.gaveUp
+                            Log.i(TAG, "live path given up, the recording goes up whole: ${why?.technical}")
+                            // A server that answers the live route with 404 or 405 although its
+                            // list offered it gets no more streams until its list is fetched again.
+                            if (why?.statusCode == 404 || why?.statusCode == 405) {
+                                runRouting?.engine?.baseUrl?.let { url -> runRouting?.engine?.let { graph.amberCatalogs.liveRefused(it.id, url) } }
+                            }
+                            serverWait?.awaiting?.set(false)
+                            serverWait?.expectEnd(wholeRecognizeMs)
+                            startedAt = SystemClock.elapsedRealtime()
+                            enterStage(TranscribeStage.SENDING, serial, runStages, onPhone = false)
+                            wait.plan(*ringSteps(upload = true, uploadMs, wholeRecognizeMs, cleanupMs))
+                            engine.transcribe(outcome.audio, serverOptions)
+                        }
+                    }
                     ready != null -> when (val race = raceWithPrepared(engine, serverOptions, outcome, ready, uploadMs + recognizeMs)) {
                         is ReadyFallback.Outcome.Server -> race.result
                         is ReadyFallback.Outcome.Local -> Result.success(race.transcript).also { tookOver = race to ready.config }
@@ -1707,14 +1951,28 @@ class DictationController(
                 }
             } finally {
                 watch?.cancel()
+                serverWait?.ended()
             }
         }
+        // Audio that went out live reached the server, whatever the failure says of connecting.
+        val result = streamed.afterLiveAudio(live?.flushedBytes ?: 0L)
+        // A model the server loaded during the wait is the load's measure, not the recognition's.
+        val modelLoadedDuringWait = serverWait?.modelLoaded?.get() == true
         trace?.transcribingEnds()
         trace?.upload = result.getOrNull()?.upload?.summary()
+        // What the stop-to-answer of a live dictation took is what its ring learns - unless the
+        // server loaded its model meanwhile, which the load's own estimate learns instead.
+        if (liveAnswered && result.isSuccess && !modelLoadedDuringWait) {
+            live?.let { stream ->
+                estimate.learn(if (liveParts) livePartsKey else liveKey, if (liveParts) minOf(pendingMs, LIVE_PARTS_AUDIO_MS) else pendingMs, stream.answerMs, EngineFactory.SERVER_OVERHEAD_MS)
+                graph.saveEstimates()
+            }
+        }
         // A cold model's load time would teach the wrong rate, and so would a command
-        // heard in several languages, or a text the phone recognized instead. The
+        // heard in several languages, or a text the phone recognized instead - a server's
+        // model load during the wait, and a live dictation, which learns under its own key. The
         // upload is learned on its own: on the road it can take longer than the server.
-        if (result.isSuccess && !coldModel && passes == 1 && tookOver == null) {
+        if (result.isSuccess && !coldModel && passes == 1 && tookOver == null && !modelLoadedDuringWait && !liveAnswered) {
             val upload = if (uploadTo.get() > 0) uploadTo.get() - uploadFrom.get() else 0L
             estimate.learn(estimateKey, pendingMs, SystemClock.elapsedRealtime() - startedAt - upload, caps.overheadMs)
             if (upload > 0) estimate.learn(uploadKey, outcome.audio.durationMs, upload, 0)
@@ -1927,7 +2185,13 @@ class DictationController(
         }
         runInAmber = inAmber
         runPackage = targetApp()
-        val routed = graph.engineFor(runPackage).engine
+        val decision = graph.engineFor(runPackage)
+        val routed = decision.engine
+        // "On this phone only" with no model on the phone: nothing hears it; the recording stays kept.
+        if (decision.noPhoneModel) {
+            notice(context.getString(R.string.toast_phone_only_no_model))
+            return false
+        }
         // A model still downloading: said, and the recording stays kept.
         routed?.takeIf(ModelDownloads::downloadsModel)?.let(graph.modelDownloads::forEngine)?.let { download ->
             notice(Texts.downloadAtStart(context, download))
@@ -1961,7 +2225,11 @@ class DictationController(
      */
     fun transcribeAgain(entryId: Long, engineId: String): Boolean {
         if (isRunning) return false
-        val config = graph.settings.value.engines.firstOrNull { it.id == engineId } ?: return false
+        val settings = graph.settings.value
+        val config = settings.engines.firstOrNull { it.id == engineId } ?: return false
+        // "Recognize on this phone only" never uploads a kept recording, even to a server the
+        // history's list was built with before the switch was turned on.
+        if (settings.phoneOnly && !ReadyFallback.isLocal(config)) return false
         resetRunState(config.id)
         retranscribing = true
         runHistoryId = entryId
@@ -2012,34 +2280,39 @@ class DictationController(
                 // The whole recording at this model's rate may need longer than the server's
                 // usual limit allows ([RunLimit.fallbackNeeds]).
                 if (!server) limit.fallbackNeeds(CaptureSettings.fallbackMs(audio.durationMs, caps.typicalRate))
-                val uploadTo = AtomicLong(0)
+                // A model on the phone that is not in memory yet is loaded first: as long as
+                // that took before, learned around its warm-ups ([phoneLoadMs]).
+                val loadMs = if (cold) phoneLoadMs(config) else 0L
+                val recognizeMs = graph.recognitionEstimate.expectedMs("${config.id}/${config.modelId}", audio.durationMs, caps.typicalRate, caps.overheadMs + loadMs)
+                val serverWait = if (server) ServerWait(config, wait, recognizeMs, cleanupMs = null, serial, runStages) else null
                 val serverOptions = if (!server) options else options.copy(
                     onUpload = { sent, total ->
                         // From OkHttp's thread: the stage changes atomically, and only while this run waits.
                         TranscribeStages.afterUpload(sent, total)?.let { enterStage(it, serial, runStages, onPhone = false) }
-                        if (total in 1..sent) uploadTo.compareAndSet(0, SystemClock.elapsedRealtime())
+                        // Out: the answer is awaited from now, and the server's model state counts.
+                        if (total in 1..sent) {
+                            serverWait?.expectEnd(recognizeMs)
+                            serverWait?.awaiting?.set(true)
+                        }
                     },
                 )
-                wait.plan(WaitProgress.Step.RECOGNIZE to graph.recognitionEstimate.expectedMs("${config.id}/${config.modelId}", audio.durationMs, caps.typicalRate, caps.overheadMs))
+                wait.plan(WaitProgress.Step.RECOGNIZE to recognizeMs)
                 if (cold) {
                     enterStage(TranscribeStage.PHONE_LOADING_MODEL, serial, runStages, onPhone = true)
+                    val loadFrom = SystemClock.elapsedRealtime()
                     engine.warmUp()
+                    graph.recognitionEstimate.learn(phoneLoadKey(config), 0, SystemClock.elapsedRealtime() - loadFrom, MODEL_LOAD_MS)
+                    graph.saveEstimates()
                 }
                 enterStage(if (server) TranscribeStage.SENDING else TranscribeStage.PHONE_TRANSCRIBING, serial, runStages, onPhone = if (server) false else true)
                 showWorking(serial, runStages, wait)
                 val result = coroutineScope {
-                    val watch = if (server) {
-                        val apiRoot = config.baseUrl?.let(OpenAiCompatibleEngine::apiRoot)
-                        if (apiRoot == null) null else launch {
-                            ServerModelWatch(graph.httpTransport).watch(apiRoot) { model ->
-                                if (uploadTo.get() > 0) enterStage(TranscribeStages.whileWaiting(model), serial, runStages, onPhone = false)
-                            }
-                        }
-                    } else null
+                    val watch = serverWait?.watch(this)
                     try {
                         withPausableTimeout(limit) { engine.transcribe(audio, serverOptions) }
                     } finally {
                         watch?.cancel()
+                        serverWait?.ended()
                     }
                 }
                 if (result == null) {
@@ -2326,7 +2599,8 @@ class DictationController(
     private fun fallbacksFor(skip: String?): List<EngineConfig> {
         val settings = graph.settings.value
         val primary = runRouting?.engine ?: return emptyList()
-        return Fallback.candidates(settings.fallback, Servers.recognizers(settings), primary, ::trustOf).filter { it.id != skip }
+        return Fallback.candidates(settings.fallback, Servers.recognizers(settings), primary, ::trustOf, phoneOnly = settings.phoneOnly)
+            .filter { it.id != skip }
     }
 
     /**
@@ -2427,18 +2701,49 @@ class DictationController(
             val caps = other.capabilities
             val cold = localModelWarm(config) == false
             runLimit?.fallbackNeeds(CaptureSettings.fallbackMs(audio.durationMs, caps.typicalRate))
-            val load = if (cold) MODEL_LOAD_MS else 0L
-            val recognizeMs = graph.recognitionEstimate.expectedMs("${config.id}/${config.modelId}", audio.durationMs, caps.typicalRate, caps.overheadMs + load)
+            // A model on the phone that is not in memory yet is loaded first: as long as that
+            // took before, learned around its warm-ups ([phoneLoadMs]).
+            val loadMs = if (cold) phoneLoadMs(config) else 0L
+            val recognizeMs = graph.recognitionEstimate.expectedMs("${config.id}/${config.modelId}", audio.durationMs, caps.typicalRate, caps.overheadMs + loadMs)
             val cleanupMs = expectedCleanupMs(settings, (audio.durationMs * CHARS_PER_AUDIO_MS).toLong(), fellBackFrom = primary.id)
             val wait = wait ?: WaitProgress(SystemClock::elapsedRealtime).also { wait = it }
             wait.plan(*listOfNotNull(WaitProgress.Step.RECOGNIZE to recognizeMs, cleanupMs?.let { WaitProgress.Step.CLEANUP to it }).toTypedArray())
+            // A server is asked how its model is doing while its answer is awaited ([ServerWait]).
+            val serverWait = if (other is OpenAiCompatibleEngine) ServerWait(config, wait, recognizeMs, cleanupMs, serial, runStages) else null
+            val fallbackOptions = TranscribeOptions(languageTag = LanguageList.forDictation(config), vocabularyHint = settings.words.hint())
+                .let { options ->
+                    if (serverWait == null) options else options.copy(
+                        onUpload = { sent, total ->
+                            // From OkHttp's thread. Out: the answer is awaited from now, and the
+                            // server's model state counts.
+                            if (total in 1..sent) {
+                                serverWait.expectEnd(recognizeMs)
+                                serverWait.awaiting.set(true)
+                            }
+                        },
+                    )
+                }
             enterStage(if (cold) TranscribeStage.PHONE_LOADING_MODEL else TranscribeStage.PHONE_TRANSCRIBING, serial, runStages, onPhone = workOnPhone(config))
             showWorking(serial, runStages, wait)
-            // A model not in memory yet is loaded first, as its own stage.
-            if (cold) other.warmUp()
-            if (cold) enterStage(TranscribeStage.PHONE_TRANSCRIBING, serial, runStages, onPhone = workOnPhone(config))
+            // A model not in memory yet is loaded first, as its own stage; how long that took is
+            // what the ring shows next time.
+            if (cold) {
+                val loadFrom = SystemClock.elapsedRealtime()
+                other.warmUp()
+                graph.recognitionEstimate.learn(phoneLoadKey(config), 0, SystemClock.elapsedRealtime() - loadFrom, MODEL_LOAD_MS)
+                graph.saveEstimates()
+                enterStage(TranscribeStage.PHONE_TRANSCRIBING, serial, runStages, onPhone = workOnPhone(config))
+            }
             val result = try {
-                other.transcribe(audio, TranscribeOptions(languageTag = LanguageList.forDictation(config), vocabularyHint = settings.words.hint()))
+                coroutineScope {
+                    val watch = serverWait?.watch(this)
+                    try {
+                        other.transcribe(audio, fallbackOptions)
+                    } finally {
+                        watch?.cancel()
+                        serverWait?.ended()
+                    }
+                }
             } finally {
                 runCatching { other.close() }
             }
@@ -3199,8 +3504,17 @@ class DictationController(
         const val TAG = "Embersay"
         const val DONE_DISPLAY_MS = 1_200L
 
-        /** Rough cost of loading a Whisper model that was not in memory, for the estimate. */
+        /** Rough cost of loading a Whisper model that was not in memory, before the phone learned better. */
         const val MODEL_LOAD_MS = 1_000L
+
+        /** Rough cost of a server loading its speech model, before this phone learned better. */
+        const val SERVER_LOAD_MS = 4_000L
+
+        /** A live dictation recognized in pieces waits, at most, for this much of audio: its last piece ([RecognitionEstimate], `/live-parts`). */
+        const val LIVE_PARTS_AUDIO_MS = 25_000L
+
+        /** Whether this process asked a server that said nothing of live recordings yet. */
+        val LIVE_LIST_ASKED = AtomicBoolean(false)
 
         private fun ms(value: Long): String =
             if (value >= 1_000) "%.1f s".format(java.util.Locale.US, value / 1000.0) else "$value ms"

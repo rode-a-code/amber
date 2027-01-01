@@ -461,6 +461,7 @@ object Texts {
             FallbackBlock.NoPhoneModel -> getString(R.string.fallback_block_no_phone_model)
             is FallbackBlock.PickedRemoved -> getString(R.string.fallback_block_picked_removed)
             is FallbackBlock.PickedLessPrivate -> getString(R.string.fallback_block_less_private, engineShortName(this, block.engine))
+            is FallbackBlock.NotOnPhone -> getString(R.string.fallback_block_not_on_phone, engineShortName(this, block.engine))
             is FallbackBlock.NotDownloaded -> getString(R.string.fallback_block_not_downloaded, engineShortName(this, block.engine))
             is FallbackBlock.TooBigForMemory -> getString(R.string.fallback_block_too_big, engineShortName(this, block.engine))
             is FallbackBlock.PreparedFailed -> getString(R.string.fallback_block_failed, engineShortName(this, block.engine), problem(this, block.problem))
@@ -475,6 +476,7 @@ object Texts {
             FallbackBlock.NoPhoneModel -> getString(R.string.fallback_block_no_phone_model_note)
             is FallbackBlock.PickedRemoved -> getString(R.string.fallback_block_picked_removed_note)
             is FallbackBlock.PickedLessPrivate -> getString(R.string.fallback_block_less_private_note, engineShortName(this, block.engine))
+            is FallbackBlock.NotOnPhone -> getString(R.string.fallback_block_not_on_phone_note, engineShortName(this, block.engine))
             is FallbackBlock.NotDownloaded -> getString(R.string.fallback_block_not_downloaded_note, engineShortName(this, block.engine))
             is FallbackBlock.TooBigForMemory -> getString(R.string.fallback_block_too_big, engineShortName(this, block.engine))
             // What failed and how is the whole of it; the toast says no less.
@@ -518,6 +520,8 @@ object Texts {
             QuickAction.COPY_LAST -> R.string.quick_copy_last
             QuickAction.CLEANUP_OFF_HERE -> R.string.quick_cleanup_off_here
             QuickAction.CLEANUP_ON_HERE -> R.string.quick_cleanup_on_here
+            QuickAction.PHONE_ONLY_ON -> R.string.quick_phone_only_on
+            QuickAction.PHONE_ONLY_OFF -> R.string.quick_phone_only_off
             QuickAction.HIDE_HERE -> R.string.quick_hide_here
             QuickAction.CANCEL -> R.string.quick_cancel
             QuickAction.SEND_WITHOUT_CLEANUP -> R.string.quick_no_cleanup
@@ -543,6 +547,7 @@ object Texts {
             QuickOff.CLEANUP_OFF_HERE -> R.string.quick_off_cleanup_off_here
             QuickOff.NOT_FOR_COMMAND -> R.string.quick_off_command
             QuickOff.CANNOT_PAUSE -> R.string.quick_off_cannot_pause
+            QuickOff.NO_PHONE_MODEL -> R.string.quick_off_no_phone_model
         },
     )
 

@@ -2,6 +2,7 @@ package app.amethyst.core.engine
 
 import app.amethyst.core.audio.BlockedAudio
 import app.amethyst.core.audio.PcmAudio
+import app.amethyst.core.audio.StreamingEncoder
 import app.amethyst.core.engine.whisper.WhisperInput
 import app.amethyst.core.engine.whisper.WhisperOutput
 import app.amethyst.core.net.HttpBody
@@ -17,6 +18,7 @@ import app.amethyst.core.text.OwnWords
 import app.amethyst.core.text.PromptEcho
 import app.amethyst.core.text.Transcript
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -166,8 +168,80 @@ class OpenAiCompatibleEngine(
         if (prompt != null && sent.response.code in PROMPT_REJECTED) {
             sent = sendInTime(request(withPrompt = false), deadlineMs, audio.durationMs).getOrElse { return Result.failure(it) }
         }
-        val response = sent.response
+        return answered(sent, startedAt, options.vocabularyHint?.takeIf { capabilities.vocabulary }, UploadReport(
+            oggOpus = compressed != null,
+            bytes = compressed?.bytes?.size ?: audio.wavSize().toInt(),
+            opusRefused = opusRefused,
+        ))
+    }
 
+    /**
+     * A recording on its way to the server while it is made ([body], [LiveDictation]): the
+     * same channel, trust and answer as [transcribe], over `POST /v1/audio/live` - with
+     * `parts=1` the server transcribes finished pieces while the body still comes, with `parts=0`
+     * only once it ended. The request has no deadline of its own: the body ends when its owner
+     * closes it, and [LiveDictation.finish] gives up on the answer. Nothing is checked up front
+     * that would wait - whether the key is there is, which fails at once.
+     */
+    suspend fun transcribeLive(body: HttpBody.Live, parts: Boolean): Result<Transcript> {
+        val startedAt = clock()
+        val apiKey = apiKeyProvider()
+        if (capabilities.needsApiKey && apiKey.isNullOrBlank()) {
+            return Result.failure(
+                SttFailure(
+                    problem = Problem.NoApiKey(displayName),
+                    technical = "missing api key for engine $id",
+                ),
+            )
+        }
+        val sent = channel.send(
+            HttpRequest(
+                method = "POST",
+                url = liveUrl(baseUrl, parts),
+                headers = buildMap {
+                    if (!apiKey.isNullOrBlank()) put("Authorization", "Bearer $apiKey")
+                    put("Accept", "application/json")
+                },
+                // The transport bounds a live body by nothing; its owner ends it.
+                body = body,
+            ),
+        ).getOrElse { return Result.failure(it) }
+        return answered(sent, startedAt, null, UploadReport(oggOpus = true, bytes = body.flushedBytes.toInt()))
+    }
+
+    /**
+     * The live path for a dictation to this server ([transcribeLive]), with its pieces as
+     * [parts], in the dictation's [scope]: the encoder from [encoderFactory], the HEAD that
+     * asks whether the server is there ([SecureChannel.answersWithin], as long as a request to
+     * this server waits for any sign of it), and this server's idle connections dropped at the
+     * end ([HttpTransport.evictIdleConnections]).
+     */
+    fun liveDictation(
+        scope: CoroutineScope,
+        parts: Boolean,
+        encoderFactory: ((ByteArray) -> Unit) -> StreamingEncoder,
+        sampleRate: Int,
+    ): LiveDictation = LiveDictation(
+        service = displayName,
+        request = { body -> transcribeLive(body, parts) },
+        probe = { channel.answersWithin(apiRoot(baseUrl), connectLimitMs ?: SecureChannel.WARM_UP_TIMEOUT_MS) },
+        encoderFactory = encoderFactory,
+        sampleRate = sampleRate,
+        scope = scope,
+        evict = transport::evictIdleConnections,
+        onNoAnswer = onNoAnswer,
+    )
+
+    /**
+     * How long [LiveDictation.finish] waits for the answer once the body is out: the deadline
+     * the whole upload gets for the same audio ([answerDeadlineMs] of this server's usual time,
+     * capped as [transcribe] caps it) - never less than that usual time, whatever was learned.
+     */
+    fun liveAnswerDeadlineMs(audioMs: Long): Long = cappedWaitMs(answerDeadlineMs(expectedMs(audioMs)), audioMs)
+
+    /** The answer to a request that went out: its text - or what was wrong with it, in the words [transcribe] uses. */
+    private fun answered(sent: SecureChannel.Sent, startedAt: Long, hint: String?, upload: UploadReport): Result<Transcript> {
+        val response = sent.response
         if (!response.isSuccessful) return Result.failure(failureFor(response))
 
         val parsed = try {
@@ -186,7 +260,6 @@ class OpenAiCompatibleEngine(
         // A Whisper on the server may write the own words back on silence, as a small one on the phone does.
         // A Whisper model also invents a subtitle credit after real speech; another model does not.
         // The own words written back in front of what was said go ([PromptEcho]).
-        val hint = options.vocabularyHint?.takeIf { capabilities.vocabulary }
         val text = PromptEcho.withoutLeadingHint(
             if (WhisperOutput.isWhisperFamily(modelId)) WhisperOutput.cleanServer(parsed.text) else parsed.text,
             hint,
@@ -214,11 +287,7 @@ class OpenAiCompatibleEngine(
                 servedBy = response.header(ENCLAVE_HEADER)
                     ?.takeIf { sent.trust == TrustLevel.ENCLAVE_VERIFIED }
                     ?.filter { it in ' '..'~' }?.take(SERVED_BY_CHARS),
-                upload = UploadReport(
-                    oggOpus = compressed != null,
-                    bytes = compressed?.bytes?.size ?: audio.wavSize().toInt(),
-                    opusRefused = opusRefused,
-                ),
+                upload = upload,
             ),
         )
     }
@@ -404,6 +473,9 @@ class OpenAiCompatibleEngine(
         private val json = Json { ignoreUnknownKeys = true }
 
         private const val TRANSCRIPTIONS = "/audio/transcriptions"
+
+        /** Where a recording goes while it is made: next to the transcription endpoint, `parts` 1 or 0. */
+        fun liveUrl(baseUrl: String, parts: Boolean): String = apiRoot(baseUrl) + "/audio/live?parts=" + if (parts) "1" else "0"
 
         /**
          * Builds the transcription URL from whatever the user typed. Accepts a bare host,

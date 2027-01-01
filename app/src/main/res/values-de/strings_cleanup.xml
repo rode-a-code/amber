@@ -76,7 +76,7 @@
     <string name="limits_longest">Längstes Diktat</string>
     <string name="seconds">%1$d&#160;s</string>
     <string name="chunking">Schon beim Sprechen erkennen</string>
-    <string name="chunking_note">Nur Spracherkennung auf dem Handy</string>
+    <string name="chunking_note">Lange Diktate werden schon beim Sprechen in Teilen erkannt, auf dem Handy und auf deinem eigenen sayEmber Server</string>
     <string name="styles_your_apps">Deine Apps</string>
     <string name="styles_note_cleanup">Jede App bekommt den Text in ihrem eigenen Stil</string>
     <string name="styles_note_own">Nur Apps mit einem eigenen Modell werden bereinigt</string>

@@ -8,13 +8,14 @@ import kotlin.math.max
 import kotlin.math.sin
 
 /**
- * The quick menu's fan: [SLOTS] small round buttons on a half circle around the bubble,
- * facing into the screen - [SLOT_OFFSETS_DEG] from straight inward, slot 0 at the top on both
- * edges. When a button would leave the usable area (status bar, keyboard, screen edges), the
- * whole fan turns in [TILT_STEP_DEG] steps until all of them fit. Where no turn is enough - a
- * bubble dragged down to the keys, a short landscape screen - the fan first gets smaller, then
- * closes up (less spread, on a circle just wide enough that the buttons never overlap); as a
- * last resort the buttons are pushed inside the area.
+ * The quick menu's fan: [SLOTS] small round buttons on an arc around the bubble, facing into
+ * the screen - [SLOT_OFFSETS_DEG] from straight inward, slot 0 at the top on both edges and
+ * the fifth, fixed switch below the four places the user chooses. When a button would leave
+ * the usable area (status bar, keyboard, screen edges), the whole fan turns in
+ * [TILT_STEP_DEG] steps until all of them fit. Where no turn is enough - a bubble dragged
+ * down to the keys, a short landscape screen - the fan first gets smaller, then closes up
+ * (less spread, on a circle just wide enough that the buttons never overlap); as a last
+ * resort the buttons are pushed inside the area.
  *
  * A finger picks the slot whose direction from the bubble's centre is nearest its own, within
  * [PICK_LIMIT_DEG]; inside the dead zone nothing is picked. Only the direction counts, never
@@ -24,10 +25,15 @@ import kotlin.math.sin
  */
 object QuickMenuGeometry {
 
-    const val SLOTS = 4
+    const val SLOTS = 5
 
-    /** Each slot's direction from straight inward, top to bottom; negative is up. */
-    val SLOT_OFFSETS_DEG = listOf(-67.5, -22.5, 22.5, 67.5)
+    /**
+     * Each slot's direction from straight inward, top to bottom; negative is up. Five buttons
+     * 36 degrees apart: the four places keep their order and the top one stays where it was,
+     * squeezed closer together so the fifth sits below them and the whole arc still fits the
+     * inward half circle at either screen edge.
+     */
+    val SLOT_OFFSETS_DEG = listOf(-67.5, -31.5, 4.5, 40.5, 76.5)
 
     /** The fan turns in steps of this much, alternating either way, until every button fits. */
     const val TILT_STEP_DEG = 5.0
@@ -97,7 +103,7 @@ object QuickMenuGeometry {
         val inner = Area(area.left + inset, area.top + inset, area.right - inset, area.bottom - inset)
         var best: Fan? = null
         var bestOverflow = Double.MAX_VALUE
-        for ((spread, r) in shapes(radius, orbRadius, margin)) {
+        for ((spread, r) in shapes(radius, orbRadius)) {
             for (tilt in tilts()) {
                 val angles = SLOT_OFFSETS_DEG.map { angle(side, it * spread, tilt) }
                 val orbs = angles.map { at(cx, cy, r, it) }
@@ -119,20 +125,20 @@ object QuickMenuGeometry {
 
     /**
      * The fan's shapes, best first, as (share of the full spread, radius): the full fan; the
-     * same fan smaller, down to where neighbours would touch; then closed up to 2/3 of its
-     * spread, on a circle just wide enough that they do not.
+     * same fan smaller, down to a circle where neighbours never overlap; then closed up to
+     * 5/9 of its spread, on a circle just wide enough that they stay apart.
      */
-    private fun shapes(radius: Float, orbRadius: Float, margin: Float): List<Pair<Double, Float>> {
+    private fun shapes(radius: Float, orbRadius: Float): List<Pair<Double, Float>> {
         val step = SLOT_OFFSETS_DEG[1] - SLOT_OFFSETS_DEG[0]
-        // The radius at which neighbours [degrees] apart keep [margin] between them.
-        fun apart(degrees: Double): Float = ((orbRadius + margin / 2) / sin(Math.toRadians(degrees / 2))).toFloat()
+        // The radius at which neighbours [degrees] apart keep a hair between them.
+        fun apart(degrees: Double): Float = ((orbRadius + 0.5f) / sin(Math.toRadians(degrees / 2))).toFloat()
         return buildList {
             add(1.0 to radius)
             for (share in listOf(0.9f, 0.8f)) {
                 val r = max(radius * share, apart(step))
                 if (r < radius - 0.5f && none { it.second == r }) add(1.0 to r)
             }
-            for (spread in listOf(8.0 / 9, 7.0 / 9, 6.0 / 9)) add(spread to max(radius, apart(step * spread)))
+            for (spread in listOf(8.0 / 9, 7.0 / 9, 6.0 / 9, 5.0 / 9)) add(spread to max(radius, apart(step * spread)))
         }
     }
 

@@ -111,6 +111,8 @@
     <string name="quick_next_style">Nächster Stil</string>
     <string name="quick_app_page">App-Seite</string>
     <string name="quick_cleanup_here">Bereinigung hier</string>
+    <string name="quick_phone_only_on">Nur auf dem Handy nutzen</string>
+    <string name="quick_phone_only_off">Server nutzen</string>
     <string name="summary_not_needed">Nicht nötig</string>
     <string name="summary_fallback_automatic">Parakeet, dann Whisper</string>
     <string name="summary_prepared">%1$s · vorbereitet</string>

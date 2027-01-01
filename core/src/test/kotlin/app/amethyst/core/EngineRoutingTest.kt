@@ -157,6 +157,59 @@ class EngineRoutingTest {
         assertEquals(whisper, prepared)
     }
 
+    // --- on this phone only --------------------------------------------------------------------
+
+    private val parakeet = EngineConfig.fromPreset(EnginePresets.LOCAL_PARAKEET, "de,en")
+
+    @Test
+    fun `switched off, the setting changes nothing`() {
+        val off = settings(keep(groq.id), active = groq.id).copy(phoneOnly = false)
+        assertEquals(EngineRouting.Decision(groq, fromApp = true, app = "Keep"), decide(off))
+    }
+
+    @Test
+    fun `on, a model on the phone hears every dictation - the first ready one, Parakeet before Whisper`() {
+        val on = settings(keep(groq.id), active = groq.id).withEngine(parakeet).copy(phoneOnly = true)
+        assertEquals(EngineRouting.Decision(parakeet, phoneOnly = true), decide(on))
+        assertEquals("speech recognition ${parakeet.displayName}, on this phone only", decide(on).line())
+        // Parakeet's model not on the phone: Whisper.
+        assertEquals(EngineRouting.Decision(whisper, phoneOnly = true), decide(on, modelReady = { it.id != parakeet.id }))
+        // The app's own server is ignored, and so is which app it is.
+        assertEquals(parakeet, decide(on, packageName = null).engine)
+        assertEquals(parakeet, decide(on, hasKey = { false }).engine)
+    }
+
+    @Test
+    fun `on, the active model on the phone is taken as it is`() {
+        val on = settings(active = whisper.id).withEngine(parakeet).copy(phoneOnly = true)
+        assertEquals(EngineRouting.Decision(whisper, phoneOnly = true), decide(on))
+        // Its model gone: still Whisper, whose own problem the dictation reports - never Parakeet, never a server.
+        assertEquals(EngineRouting.Decision(whisper, phoneOnly = true), decide(on, modelReady = { it.id != whisper.id }))
+    }
+
+    @Test
+    fun `on with no model on the phone ready, nothing hears the dictation`() {
+        val on = settings(keep(groq.id), active = groq.id).copy(phoneOnly = true)
+        val decision = decide(on, modelReady = { false })
+        assertNull(decision.engine)
+        assertTrue(decision.noPhoneModel)
+        assertEquals("speech recognition on this phone only: no model on the phone yet", decision.line())
+        assertFalse(EngineRouting.anyPhoneModelReady(on) { false })
+        assertTrue(EngineRouting.anyPhoneModelReady(on) { true })
+        // Not even Android's own, active or not.
+        assertEquals("speech recognition on this phone only: no model on the phone yet", decide(settings().copy(phoneOnly = true), modelReady = { false }).line())
+    }
+
+    @Test
+    fun `on this phone only survives the settings round trip, and settings from before it have it off`() {
+        val on = settings().copy(phoneOnly = true)
+        assertTrue(SettingsCodec.decode(SettingsCodec.encode(on), TEST_PHONE).phoneOnly)
+        // Absent, as in settings written before the switch existed: off.
+        val before = SettingsCodec.encode(on).replace(Regex(",\\s*\"phoneOnly\":\\s*true"), "")
+        assertFalse("phoneOnly" in before)
+        assertFalse(SettingsCodec.decode(before, TEST_PHONE).phoneOnly)
+    }
+
     // --- stored --------------------------------------------------------------------------------
 
     @Test

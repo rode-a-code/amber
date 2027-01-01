@@ -43,19 +43,21 @@ class QuickActionsTest {
         QuickActions.slots(context).first { it?.action == action }!!.enabled
 
     @Test
-    fun `every state has four slots`() {
+    fun `every state has five slots`() {
         for (phase in QuickPhase.entries) {
             assertEquals(QuickMenuGeometry.SLOTS, QuickActions.slots(idle.copy(phase = phase)).size, phase.name)
+            assertEquals(5, QuickActions.slots(idle.copy(phase = phase)).size, phase.name)
         }
     }
 
     @Test
-    fun `idle offers the last result again, undoing it, the cleanup here and copying`() {
+    fun `idle offers the last result again, undoing it, the cleanup here, copying, and the phone switch`() {
         assertEquals(
-            listOf(QuickAction.INSERT_AGAIN, QuickAction.UNDO_LAST, QuickAction.CLEANUP_OFF_HERE, QuickAction.COPY_LAST),
+            listOf(QuickAction.INSERT_AGAIN, QuickAction.UNDO_LAST, QuickAction.CLEANUP_OFF_HERE, QuickAction.COPY_LAST, QuickAction.PHONE_ONLY_ON),
             actions(idle),
         )
-        assertTrue(QuickActions.slots(idle).all { it!!.enabled })
+        assertTrue(QuickActions.slots(idle).take(4).all { it!!.enabled })
+        assertFalse(enabled(idle, QuickAction.PHONE_ONLY_ON), "no model on the phone yet")
     }
 
     @Test
@@ -97,7 +99,7 @@ class QuickActionsTest {
     @Test
     fun `listening offers cancel, no cleanup, start over and pause`() {
         val listening = idle.copy(phase = QuickPhase.RECORDING)
-        assertEquals(listOf(QuickAction.CANCEL, QuickAction.SEND_WITHOUT_CLEANUP, QuickAction.START_OVER, QuickAction.PAUSE), actions(listening))
+        assertEquals(listOf(QuickAction.CANCEL, QuickAction.SEND_WITHOUT_CLEANUP, QuickAction.START_OVER, QuickAction.PAUSE, null), actions(listening))
         assertTrue(enabled(listening, QuickAction.SEND_WITHOUT_CLEANUP))
         assertFalse(enabled(listening.copy(cleanupPlanned = false), QuickAction.SEND_WITHOUT_CLEANUP), "no cleanup to skip")
         assertFalse(enabled(listening.copy(command = true), QuickAction.SEND_WITHOUT_CLEANUP), "a command is never cleaned up")
@@ -106,7 +108,7 @@ class QuickActionsTest {
     @Test
     fun `working offers cancel and keeping the text as recognized`() {
         val working = idle.copy(phase = QuickPhase.WORKING)
-        assertEquals(listOf(QuickAction.CANCEL, QuickAction.KEEP_AS_RECOGNIZED, null, null), actions(working))
+        assertEquals(listOf(QuickAction.CANCEL, QuickAction.KEEP_AS_RECOGNIZED, null, null, null), actions(working))
         assertTrue(enabled(working, QuickAction.CANCEL))
         assertFalse(enabled(working.copy(cleanupPlanned = false), QuickAction.KEEP_AS_RECOGNIZED))
     }
@@ -121,7 +123,7 @@ class QuickActionsTest {
     @Test
     fun `paused, the same slot offers to go on`() {
         val paused = idle.copy(phase = QuickPhase.RECORDING, paused = true)
-        assertEquals(listOf(QuickAction.CANCEL, QuickAction.SEND_WITHOUT_CLEANUP, QuickAction.START_OVER, QuickAction.RESUME), actions(paused))
+        assertEquals(listOf(QuickAction.CANCEL, QuickAction.SEND_WITHOUT_CLEANUP, QuickAction.START_OVER, QuickAction.RESUME, null), actions(paused))
         assertTrue(enabled(paused, QuickAction.RESUME))
     }
 
@@ -150,6 +152,7 @@ class QuickActionsTest {
     fun `an empty slot stays empty`() {
         assertNull(QuickActions.slots(idle.copy(phase = QuickPhase.WORKING))[2])
         assertNull(QuickActions.slots(idle.copy(phase = QuickPhase.WORKING))[3])
+        assertNull(QuickActions.slots(idle.copy(phase = QuickPhase.WORKING))[4])
     }
 
     /** Every combination of what the menu is built from, in every phase. */
@@ -170,6 +173,8 @@ class QuickActionsTest {
             c.otherAppInFront && c.cleanupHere != CleanupHere.NOT_SET_UP,
         ),
         QuickSlot(QuickAction.COPY_LAST, c.hasLastDictation),
+        if (c.phoneOnly) QuickSlot(QuickAction.PHONE_ONLY_OFF, true)
+        else QuickSlot(QuickAction.PHONE_ONLY_ON, c.phoneModelReady),
     )
 
     @Test
@@ -182,10 +187,10 @@ class QuickActionsTest {
     }
 
     @Test
-    fun `a layout of one's own sets the idle places, top to bottom`() {
+    fun `a layout of one's own sets the idle places, top to bottom, the phone switch fifth`() {
         val own = QuickMenuLayout.idle(listOf("open_amber", "style_here", "next_style", "app_page"))
         assertEquals(
-            listOf(QuickAction.OPEN_AMBER, QuickAction.STYLE_HERE, QuickAction.NEXT_STYLE, QuickAction.APP_PAGE),
+            listOf(QuickAction.OPEN_AMBER, QuickAction.STYLE_HERE, QuickAction.NEXT_STYLE, QuickAction.APP_PAGE, QuickAction.PHONE_ONLY_ON),
             QuickActions.slots(idle, own).map { it?.action },
         )
     }
@@ -203,7 +208,7 @@ class QuickActionsTest {
         val own = QuickMenuLayout.idle(listOf("insert_again", null, null, "copy_last"))
         val slots = QuickActions.slots(idle, own)
         assertEquals(QuickMenuGeometry.SLOTS, slots.size)
-        assertEquals(listOf(QuickAction.INSERT_AGAIN, null, null, QuickAction.COPY_LAST), slots.map { it?.action })
+        assertEquals(listOf(QuickAction.INSERT_AGAIN, null, null, QuickAction.COPY_LAST, QuickAction.PHONE_ONLY_ON), slots.map { it?.action })
     }
 
     @Test
@@ -217,11 +222,11 @@ class QuickActionsTest {
     @Test
     fun `the style actions, the app page and hiding need another app in front`() {
         val own = QuickMenuLayout.idle(listOf("style_here", "next_style", "app_page", "hide_here"))
-        assertTrue(QuickActions.slots(idle, own).all { it!!.enabled })
-        assertTrue(QuickActions.slots(idle.copy(otherAppInFront = false), own).none { it!!.enabled })
+        assertTrue(QuickActions.slots(idle, own).take(QuickMenuLayout.PLACES).all { it!!.enabled })
+        assertTrue(QuickActions.slots(idle.copy(otherAppInFront = false), own).take(QuickMenuLayout.PLACES).none { it!!.enabled })
         // Without a cleanup the style waits for one, but changing it is never blocked.
         val bare = idle.copy(cleanupHere = CleanupHere.NOT_SET_UP, hasLastDictation = false, fieldFocused = false)
-        assertTrue(QuickActions.slots(bare, own).all { it!!.enabled })
+        assertTrue(QuickActions.slots(bare, own).take(QuickMenuLayout.PLACES).all { it!!.enabled })
     }
 
     @Test
@@ -233,8 +238,53 @@ class QuickActionsTest {
     }
 
     @Test
+    fun `the fifth place holds the Phone only switch, always shown and greyed without a model`() {
+        assertEquals(QuickMenuGeometry.SLOTS, QuickActions.slots(idle).size)
+        assertEquals(QuickAction.PHONE_ONLY_ON, actions(idle)[4])
+        assertFalse(enabled(idle, QuickAction.PHONE_ONLY_ON))
+        assertEquals(QuickOff.NO_PHONE_MODEL, QuickActions.whyOff(QuickAction.PHONE_ONLY_ON, idle))
+        // With a model on the phone the switch can turn it on.
+        val offered = idle.copy(phoneModelReady = true)
+        assertEquals(QuickAction.PHONE_ONLY_ON, actions(offered)[4])
+        assertTrue(enabled(offered, QuickAction.PHONE_ONLY_ON))
+        // On: the same place offers to switch it off, with or without a model on the phone.
+        val on = idle.copy(phoneOnly = true)
+        assertEquals(QuickAction.PHONE_ONLY_OFF, actions(on)[4])
+        assertTrue(enabled(on, QuickAction.PHONE_ONLY_OFF))
+        assertTrue(enabled(idle.copy(phoneOnly = true, phoneModelReady = false), QuickAction.PHONE_ONLY_OFF))
+        assertNull(QuickActions.whyOff(QuickAction.PHONE_ONLY_OFF, idle))
+        // The four places above keep what the layout puts there.
+        assertEquals(
+            listOf(QuickAction.INSERT_AGAIN, QuickAction.UNDO_LAST, QuickAction.CLEANUP_OFF_HERE, QuickAction.COPY_LAST),
+            actions(idle).take(4),
+        )
+    }
+
+    @Test
+    fun `a menu of one's own still has the Phone only switch fifth, gaps and all`() {
+        val withGap = QuickMenuLayout.idle(listOf("insert_again", null, "copy_last", null))
+        assertEquals(
+            listOf(QuickAction.INSERT_AGAIN, null, QuickAction.COPY_LAST, null, QuickAction.PHONE_ONLY_ON),
+            actions(idle.copy(phoneModelReady = true), withGap),
+        )
+        val full = QuickMenuLayout.idle(listOf("insert_again", "undo_last", "cleanup_here", "copy_last"))
+        assertEquals(
+            listOf(QuickAction.INSERT_AGAIN, QuickAction.UNDO_LAST, QuickAction.CLEANUP_OFF_HERE, QuickAction.COPY_LAST, QuickAction.PHONE_ONLY_ON),
+            actions(idle.copy(phoneModelReady = true), full),
+        )
+        // A stored "phone_only" id from a layout is an empty place now; the fifth place is still the switch.
+        val oldStored = QuickMenuLayout.idle(listOf("phone_only", "undo_last", "cleanup_here", "copy_last"))
+        assertEquals(
+            listOf(null, QuickAction.UNDO_LAST, QuickAction.CLEANUP_OFF_HERE, QuickAction.COPY_LAST, QuickAction.PHONE_ONLY_ON),
+            actions(idle, oldStored),
+        )
+    }
+
+    private fun actions(context: QuickMenuContext, layout: List<QuickMenuItem?>) = QuickActions.slots(context, layout).map { it?.action }
+
+    @Test
     fun `the new actions are idle only`() {
-        for (action in listOf(QuickAction.OPEN_AMBER, QuickAction.STYLE_HERE, QuickAction.NEXT_STYLE, QuickAction.APP_PAGE)) {
+        for (action in listOf(QuickAction.OPEN_AMBER, QuickAction.STYLE_HERE, QuickAction.NEXT_STYLE, QuickAction.APP_PAGE, QuickAction.PHONE_ONLY_ON, QuickAction.PHONE_ONLY_OFF)) {
             assertTrue(QuickActions.stillValid(action, QuickPhase.IDLE), action.name)
             assertFalse(QuickActions.stillValid(action, QuickPhase.RECORDING), action.name)
             assertFalse(QuickActions.stillValid(action, QuickPhase.WORKING), action.name)
@@ -253,7 +303,7 @@ class QuickActionsTest {
     fun `a kept recording puts Try again in the top place, the others stay where they are`() {
         val kept = idle.copy(keptRecording = true, hasLastDictation = false)
         assertEquals(
-            listOf(QuickAction.TRY_AGAIN, QuickAction.UNDO_LAST, QuickAction.CLEANUP_OFF_HERE, QuickAction.COPY_LAST),
+            listOf(QuickAction.TRY_AGAIN, QuickAction.UNDO_LAST, QuickAction.CLEANUP_OFF_HERE, QuickAction.COPY_LAST, QuickAction.PHONE_ONLY_ON),
             actions(kept),
         )
         assertTrue(enabled(kept, QuickAction.TRY_AGAIN))
@@ -265,11 +315,11 @@ class QuickActionsTest {
     fun `in the user's own menu Try again takes the top place too, an empty one as well, and gives it back`() {
         val own = QuickMenuLayout.idle(listOf(null, "open_amber", "copy_last", "hide_here"))
         assertEquals(
-            listOf(QuickAction.TRY_AGAIN, QuickAction.OPEN_AMBER, QuickAction.COPY_LAST, QuickAction.HIDE_HERE),
+            listOf(QuickAction.TRY_AGAIN, QuickAction.OPEN_AMBER, QuickAction.COPY_LAST, QuickAction.HIDE_HERE, QuickAction.PHONE_ONLY_ON),
             QuickActions.slots(idle.copy(keptRecording = true), own).map { it?.action },
         )
         assertEquals(
-            listOf(null, QuickAction.OPEN_AMBER, QuickAction.COPY_LAST, QuickAction.HIDE_HERE),
+            listOf(null, QuickAction.OPEN_AMBER, QuickAction.COPY_LAST, QuickAction.HIDE_HERE, QuickAction.PHONE_ONLY_ON),
             QuickActions.slots(idle, own).map { it?.action },
         )
     }
@@ -316,7 +366,7 @@ class QuickActionsTest {
     @Test
     fun `a grey button has a reason, an enabled one none - in every state`() {
         // Every idle item in some layout: nine items, four places each.
-        val layouts = QuickMenuItem.entries.map { it.id }.chunked(QuickMenuGeometry.SLOTS).map { QuickMenuLayout.idle(it) }
+        val layouts = QuickMenuItem.entries.map { it.id }.chunked(QuickMenuLayout.PLACES).map { QuickMenuLayout.idle(it) }
         for (context in everyContext) {
             for (slot in layouts.flatMap { QuickActions.slots(context, it) }) {
                 if (slot == null) continue

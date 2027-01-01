@@ -44,8 +44,8 @@ android {
         // compares three numbers and ignores a suffix (AppVersion), so "0.37.0-rode2" was never newer
         // than "0.37.0-rode1". versionCode = major * 10000 + minor * 100 + patch, so it rises with
         // every part; the tag of a release is v<versionName>.
-        versionCode = 1 * 10000 + 1 * 100 + 0
-        versionName = "1.1.0"
+        versionCode = 1 * 10000 + 2 * 100 + 0
+        versionName = "1.2.0"
 
         ndk {
             // Phones only. Every arm64 device is covered, and leaving out x86/armv7 keeps the

@@ -25,6 +25,9 @@ sealed interface FallbackBlock {
     /** The one picked to step in is less private than the engine that failed ([Fallback.choices]). */
     data class PickedLessPrivate(val engine: EngineConfig) : FallbackBlock
 
+    /** [engine] is picked to step in but does not run on the phone, which "recognize on this phone only" allows alone ([AmethystSettings.phoneOnly]). */
+    data class NotOnPhone(val engine: EngineConfig) : FallbackBlock
+
     /** [engine] is added, but its model is not downloaded. */
     data class NotDownloaded(val engine: EngineConfig) : FallbackBlock
 
@@ -43,6 +46,7 @@ sealed interface FallbackBlock {
         NoPhoneModel -> "no speech model on the phone to step in"
         is PickedRemoved -> "picked fallback ${engineId.ifEmpty { "(none)"}} removed"
         is PickedLessPrivate -> "picked fallback ${engine.id} is less private, left out"
+        is NotOnPhone -> "picked fallback ${engine.id} is not on the phone, left out"
         is NotDownloaded -> "fallback ${engine.id}: model not downloaded"
         is TooBigForMemory -> "fallback ${engine.id}: too big for the phone's memory"
         is PreparedFailed -> "fallback ${engine.id}, prepared on the phone, failed: ${problem.typeName()}"
@@ -51,9 +55,18 @@ sealed interface FallbackBlock {
 
     companion object {
         /**
+         * The engines that may step in for a recording under [settings]: every speech
+         * recognition, but while "recognize on this phone only" is on
+         * ([AmethystSettings.phoneOnly]) only those that run on a model on the phone - never a
+         * server, never Android's recognizer, whoever is picked to step in ([Fallback.candidates]).
+         */
+        private fun allowed(settings: AmethystSettings): List<EngineConfig> =
+            Servers.recognizers(settings).let { if (settings.phoneOnly) it.filter(ReadyFallback::isLocal) else it }
+
+        /**
          * Why [Fallback.candidates] came out empty for [primary] under [settings]: the one
-         * picked is gone or less private ([picked]), or no model on the phone is added at all.
-         * Null when there are candidates.
+         * picked is gone, not on the phone or less private ([picked]), or no model on the phone
+         * is added at all. Null when there are candidates.
          */
         fun noCandidate(settings: AmethystSettings, primary: EngineConfig, trustOf: (EngineConfig) -> TrustLevel): FallbackBlock? =
             when (settings.fallback.mode) {
@@ -65,13 +78,14 @@ sealed interface FallbackBlock {
 
         /**
          * With an engine picked to step in ([FallbackMode.ENGINE]): why it cannot for [primary] -
-         * gone from the speech recognitions, or less private than the one that failed. Null when
-         * it can, or when another mode is set.
+         * gone from the speech recognitions, not on the phone while only that may step in, or
+         * less private than the one that failed. Null when it can, or when another mode is set.
          */
         fun picked(settings: AmethystSettings, primary: EngineConfig, trustOf: (EngineConfig) -> TrustLevel): FallbackBlock? {
             if (settings.fallback.mode != FallbackMode.ENGINE) return null
             val id = settings.fallback.engineId ?: return PickedRemoved("")
             val picked = Servers.recognizers(settings).firstOrNull { it.id == id } ?: return PickedRemoved(id)
+            if (settings.phoneOnly && !ReadyFallback.isLocal(picked)) return NotOnPhone(picked)
             return if (trustOf(picked).strictness > trustOf(primary).strictness) PickedLessPrivate(picked) else null
         }
 
@@ -93,7 +107,7 @@ sealed interface FallbackBlock {
             prepared: Pair<EngineConfig, Problem>? = null,
         ): FallbackBlock? {
             if (!Fallback.anotherCouldHelp(failure)) return null
-            val others = Servers.recognizers(settings).filter { it.id != primary.id && trustOf(it).strictness <= trustOf(primary).strictness }
+            val others = allowed(settings).filter { it.id != primary.id && trustOf(it).strictness <= trustOf(primary).strictness }
             if (others.isEmpty()) return NoPhoneModel
             if (settings.fallback.mode == FallbackMode.OFF) return Off
             return noCandidate(settings, primary, trustOf)

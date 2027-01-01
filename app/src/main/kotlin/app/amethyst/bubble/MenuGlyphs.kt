@@ -13,7 +13,7 @@ import kotlin.math.sin
 /** The picture on a quick menu button. */
 enum class MenuGlyph {
     INSERT, TRY_AGAIN, UNDO, COPY, CLEANUP_ON, CLEANUP_OFF, HIDE, CANCEL, NO_CLEANUP, START_OVER, AS_RECOGNIZED, PAUSE, RESUME,
-    AMBER, STYLE, NEXT_STYLE, APP_PAGE,
+    AMBER, STYLE, NEXT_STYLE, APP_PAGE, PHONE, PHONE_OFF,
 }
 
 /** The glyph shows what the action does: switching the cleanup on shows the sparkle, off crosses it out. */
@@ -25,6 +25,8 @@ val QuickAction.glyph: MenuGlyph
         QuickAction.COPY_LAST -> MenuGlyph.COPY
         QuickAction.CLEANUP_OFF_HERE -> MenuGlyph.CLEANUP_OFF
         QuickAction.CLEANUP_ON_HERE -> MenuGlyph.CLEANUP_ON
+        QuickAction.PHONE_ONLY_ON -> MenuGlyph.PHONE
+        QuickAction.PHONE_ONLY_OFF -> MenuGlyph.PHONE_OFF
         QuickAction.HIDE_HERE -> MenuGlyph.HIDE
         QuickAction.CANCEL -> MenuGlyph.CANCEL
         QuickAction.SEND_WITHOUT_CLEANUP -> MenuGlyph.NO_CLEANUP
@@ -161,6 +163,14 @@ object MenuGlyphs {
             MenuGlyph.CLEANUP_OFF -> {
                 fillPath { sparkles() }
                 strike()
+            }
+            // A phone, upright, with its home line; switching "on this phone only" off crosses it out.
+            MenuGlyph.PHONE, MenuGlyph.PHONE_OFF -> {
+                strokePath {
+                    addRoundRect(7f, 3.5f, 17f, 20.5f, 2.2f, 2.2f, Path.Direction.CW)
+                    moveTo(10.5f, 17.5f); lineTo(13.5f, 17.5f)
+                }
+                if (glyph == MenuGlyph.PHONE_OFF) strike()
             }
             MenuGlyph.HIDE -> {
                 strokePath {

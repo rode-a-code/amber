@@ -6,6 +6,7 @@
     <string name="home_own_cleanup">Eigenes Modell für die Bereinigung</string>
     <string name="home_own_cleanup_in">In %1$s</string>
     <string name="home_own_recognition">Eigene Spracherkennung</string>
+    <string name="home_phone_only">Nur auf diesem Handy: %1$s</string>
     <string name="dismiss">Ausblenden</string>
     <string name="installs_over">Wird über diese Version installiert. Deine Einstellungen bleiben.</string>
     <string name="other_ambers_title">%1$d Bubbles sind an</string>

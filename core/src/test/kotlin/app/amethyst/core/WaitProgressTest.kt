@@ -143,7 +143,7 @@ class WaitProgressTest {
         val again = RecognitionEstimate()
         again.restore(first.snapshot())
         assertEquals(first.expectedMs("tinfoil/voxtral", 5_000, 0.08, 900), again.expectedMs("tinfoil/voxtral", 5_000, 0.08, 900))
-        again.restore(mapOf("broken" to Double.NaN, "negative" to -1.0))
+        again.restore(mapOf("broken" to "NaN", "negative" to "-1.0"))
         assertEquals(1_000 + 500, again.expectedMs("broken", 5_000, 0.1, 1_000), "nonsense is dropped")
     }
 }

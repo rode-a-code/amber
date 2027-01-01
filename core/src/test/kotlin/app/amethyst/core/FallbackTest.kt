@@ -64,6 +64,21 @@ class FallbackTest {
     }
 
     @Test
+    fun `on this phone only, only a model on the phone steps in - never a server, never Android's own`() {
+        val withAndroid = all + android
+        // Automatic was models on the phone alone already.
+        assertEquals(listOf(whisper.id), Fallback.candidates(FallbackSettings(FallbackMode.AUTOMATIC), withAndroid, parakeet, trustOf, phoneOnly = true).map { it.id })
+        // A server picked by name is not reached, nor is Android's own where it runs on the phone.
+        assertEquals(emptyList(), Fallback.candidates(FallbackSettings(FallbackMode.ENGINE, groq.id), withAndroid, parakeet, trustOf, phoneOnly = true))
+        assertEquals(emptyList(), Fallback.candidates(FallbackSettings(FallbackMode.ENGINE, tinfoil.id), withAndroid, parakeet, trustOf, phoneOnly = true))
+        assertEquals(emptyList(), Fallback.candidates(FallbackSettings(FallbackMode.ENGINE, android.id), withAndroid, parakeet, trustOf, phoneOnly = true))
+        assertEquals(listOf(whisper.id), Fallback.candidates(FallbackSettings(FallbackMode.ENGINE, whisper.id), withAndroid, parakeet, trustOf, phoneOnly = true).map { it.id })
+        assertNull(Fallback.recoverable(outOfMemory, TrustLevel.ON_DEVICE, FallbackMode.ENGINE, emptyList()))
+        // Off, as before: Android's own on the phone may take over from a failed model.
+        assertEquals(listOf(android.id), Fallback.candidates(FallbackSettings(FallbackMode.ENGINE, android.id), withAndroid, parakeet, trustOf).map { it.id })
+    }
+
+    @Test
     fun `a model on the phone does not fall back to itself, to nothing, or for a failure another engine would meet too`() {
         // The fallback chosen is the very engine that failed: nothing else to try.
         val itself = Fallback.candidates(FallbackSettings(FallbackMode.ENGINE, parakeet.id), all, parakeet, trustOf)

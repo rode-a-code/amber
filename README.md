@@ -48,8 +48,11 @@ Controls:
 - **Hold** opens the quick menu: four actions fanned out toward the middle of the screen. Slide
   toward one and let go to run it; let go in the middle to close it. At rest: insert the last
   dictation again, copy it, switch the cleanup off or on for this app, hide the bubble here.
-  While listening: cancel, send as spoken (without the cleanup), start over. While the text is
-  being written: cancel, keep it as heard.
+  With a speech model on the phone, the menu also switches "Recognize on this phone only" on
+  and off: every dictation is recognized on the phone, and the active recognition (a server,
+  say) stays set up for when it is off again - the same switch sits on Home and under Speech
+  recognition. While listening: cancel, send as spoken (without the cleanup), start over.
+  While the text is being written: cancel, keep it as heard.
 - **Drag** moves the bubble at any time, even mid-dictation. Let go, it docks at the nearer
   left or right edge - a sideways fling throws it to the other one. Where you let it go is
   its place, with or without a keyboard: it does not move by itself, except off the keys

@@ -1,6 +1,7 @@
 package app.amethyst.core.engine
 
 import app.amethyst.core.privacy.TrustLevel
+import app.amethyst.core.settings.AmethystSettings
 import app.amethyst.core.settings.EngineConfig
 import app.amethyst.core.settings.FallbackMode
 import app.amethyst.core.settings.FallbackSettings
@@ -81,18 +82,27 @@ object Fallback {
         return candidates.filter { config -> EngineAdvice.optionOf(config)?.let { EngineAdvice.fitsInMemory(it, totalRamMb) } ?: true }
     }
 
-    /** The engines to try, best first, for a recording [primary] could not take. */
+    /**
+     * The engines to try, best first, for a recording [primary] could not take. While
+     * "recognize on this phone only" is on ([phoneOnly], [AmethystSettings.phoneOnly]) only a
+     * model on the phone may step in, whoever is picked to: never a server, never Android's
+     * recognizer.
+     */
     fun candidates(
         settings: FallbackSettings,
         engines: List<EngineConfig>,
         primary: EngineConfig,
         trustOf: (EngineConfig) -> TrustLevel,
-    ): List<EngineConfig> = when (settings.mode) {
-        FallbackMode.OFF -> emptyList()
-        // Parakeet (fast, accurate), then Whisper.
-        FallbackMode.AUTOMATIC -> engines
-            .filter { it.id != primary.id && (it.kind == EngineKind.LOCAL_SHERPA || it.kind == EngineKind.WHISPER_CPP) }
-            .sortedBy { if (it.kind == EngineKind.LOCAL_SHERPA) 0 else 1 }
-        FallbackMode.ENGINE -> choices(engines, primary, trustOf).filter { it.id == settings.engineId }
+        phoneOnly: Boolean = false,
+    ): List<EngineConfig> {
+        val allowed = if (phoneOnly) engines.filter(ReadyFallback::isLocal) else engines
+        return when (settings.mode) {
+            FallbackMode.OFF -> emptyList()
+            // Parakeet (fast, accurate), then Whisper.
+            FallbackMode.AUTOMATIC -> allowed
+                .filter { it.id != primary.id && (it.kind == EngineKind.LOCAL_SHERPA || it.kind == EngineKind.WHISPER_CPP) }
+                .sortedBy { if (it.kind == EngineKind.LOCAL_SHERPA) 0 else 1 }
+            FallbackMode.ENGINE -> choices(allowed, primary, trustOf).filter { it.id == settings.engineId }
+        }
     }
 }

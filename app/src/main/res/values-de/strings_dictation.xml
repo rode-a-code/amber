@@ -40,7 +40,9 @@
     <string name="fallback_block_picked_removed">Die gewählte Spracherkennung zum Einspringen fehlt. Wähle eine andere.</string>
     <string name="fallback_block_picked_removed_note">Die gewählte Spracherkennung zum Einspringen gibt es nicht mehr. Wähle unter „Wenn der Server ausfällt“ eine andere.</string>
     <string name="fallback_block_less_private">%1$s springt nicht ein: weniger privat. Wähle eine andere.</string>
+    <string name="fallback_block_not_on_phone">%1$s springt nicht ein: nicht auf dem Handy.</string>
     <string name="fallback_block_less_private_note">%1$s ist weniger privat und springt deshalb nicht ein. Wähle unter „Wenn der Server ausfällt“ eine andere.</string>
+    <string name="fallback_block_not_on_phone_note">%1$s ist nicht auf dem Handy und springt nicht ein, solange „Nur auf diesem Handy erkennen“ an ist. Wähle unter „Wenn der Server ausfällt“ ein Modell auf dem Handy.</string>
     <string name="fallback_block_not_downloaded">%1$s ist nicht heruntergeladen. Lade es unter Spracherkennung herunter.</string>
     <string name="fallback_block_not_downloaded_note">%1$s ist nicht heruntergeladen. Lade es unter Spracherkennung herunter.</string>
     <string name="fallback_block_too_big">%1$s braucht mehr Speicher, als dieses Handy hat. Nutze einen Server.</string>
@@ -96,6 +98,10 @@
     <string name="quick_off_cleanup_off_here">In dieser App ist die Bereinigung aus</string>
     <string name="quick_off_command">Nicht bei einem Sprachbefehl</string>
     <string name="quick_off_cannot_pause">Diese Spracherkennung kann nicht pausieren</string>
+    <string name="quick_off_no_phone_model">Kein Modell auf dem Handy. Lade eins unter Spracherkennung → Parakeet herunter.</string>
+    <string name="quick_done_phone_only_on">Jetzt nur auf diesem Handy. Dein Server bleibt eingerichtet.</string>
+    <string name="quick_done_phone_only_off">Jetzt wird wieder der Server genutzt.</string>
+    <string name="toast_phone_only_no_model">Kein Modell auf dem Handy. Lade eins unter Spracherkennung herunter.</string>
     <string name="toast_unexpected">Etwas ist schiefgegangen. Details stehen in der Diagnose.</string>
     <string name="toast_recording_not_recovered">Die Aufnahme ließ sich nicht öffnen und wurde gelöscht.</string>
     <string name="toast_unexpected_try_again">Etwas ist schiefgegangen. Halte die Bubble: „Nochmal versuchen“.</string>

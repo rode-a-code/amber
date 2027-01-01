@@ -77,4 +77,22 @@ class AmberCatalogRefresher(
             }
         }
     }
+
+    /**
+     * [engineId]'s server at [baseUrl] answered the live route with 404 or 405 although its
+     * list offered it: whole uploads for that engine until its list is fetched again.
+     */
+    fun liveRefused(engineId: String, baseUrl: String) {
+        // Never the address: it carries the server's key.
+        Log.i("Embersay", "$engineId refused a live recording - whole uploads until its model list is fetched again")
+        scope.launch(Dispatchers.IO) {
+            try {
+                update { AmberCatalogs.liveRefused(it, engineId, baseUrl) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("Embersay", "refused live recordings of $engineId not stored", e)
+            }
+        }
+    }
 }

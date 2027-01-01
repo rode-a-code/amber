@@ -6,6 +6,7 @@ import app.amethyst.core.settings.AmethystSettings
 import app.amethyst.core.settings.SettingsCodec
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 
 class QuickMenuLayoutTest {
@@ -49,6 +50,22 @@ class QuickMenuLayoutTest {
         assertEquals(listOf(QuickMenuItem.COPY_LAST, null, null, null), QuickMenuLayout.idle(listOf("copy_last")))
         assertEquals(4, QuickMenuLayout.idle(listOf("copy_last", "undo_last", "open_amber", "app_page", "hide_here")).size)
         assertEquals(listOf<QuickMenuItem?>(null, null, null, null), QuickMenuLayout.idle(emptyList()))
+    }
+
+    @Test
+    fun `a stored menu of the old phone switch stays valid, with an empty place`() {
+        assertEquals(
+            listOf(QuickMenuItem.OPEN_AMBER, null, QuickMenuItem.COPY_LAST, null),
+            QuickMenuLayout.idle(listOf("open_amber", "phone_only", "copy_last", null)),
+        )
+    }
+
+    @Test
+    fun `only the four places can be chosen`() {
+        assertEquals(4, QuickMenuLayout.PLACES)
+        assertFailsWith<IllegalArgumentException> {
+            QuickMenuLayout.choose(QuickMenuLayout.DEFAULT_IDLE, 4, QuickMenuItem.OPEN_AMBER)
+        }
     }
 
     @Test

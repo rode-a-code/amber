@@ -15,6 +15,7 @@ import app.amethyst.core.bubble.QuickPhase
 import app.amethyst.core.bubble.QuickSlot
 import app.amethyst.core.commands.RunMode
 import app.amethyst.core.engine.CleanupRouting
+import app.amethyst.core.engine.EngineRouting
 import app.amethyst.core.settings.AppProfiles
 import app.amethyst.core.settings.WritingStyle
 import app.amethyst.dictation.DictationState
@@ -56,6 +57,8 @@ class QuickActionRunner(
             QuickAction.COPY_LAST -> dictation.copyLast()
             QuickAction.CLEANUP_OFF_HERE -> app != null && cleanupHere(app, on = false)
             QuickAction.CLEANUP_ON_HERE -> app != null && cleanupHere(app, on = true)
+            QuickAction.PHONE_ONLY_ON -> phoneOnly(true)
+            QuickAction.PHONE_ONLY_OFF -> phoneOnly(false)
             QuickAction.HIDE_HERE -> app?.let { hideIn(it); true } ?: false
             QuickAction.CANCEL -> {
                 val keptNow = dictation.cancel()
@@ -111,6 +114,8 @@ class QuickActionRunner(
             canPause = graph.dictation.canPause,
             paused = (graph.dictation.state.value as? DictationState.Listening)?.paused == true,
             keptRecording = graph.memory.kept.hasRecording,
+            phoneOnly = settings.phoneOnly,
+            phoneModelReady = EngineRouting.anyPhoneModelReady(settings, graph::modelReady),
         )
     }
 
@@ -122,6 +127,13 @@ class QuickActionRunner(
 
     /** The app in front when it is an installed app other than Amber ([Launcher.installed]) - the one rule for every action. */
     private fun otherApp(currentApp: String?): String? = Launcher.installed(service, service.appInFrontNow() ?: currentApp)
+
+    /** "Recognize on this phone only" switched from the bubble; the toast says the new state. */
+    private fun phoneOnly(on: Boolean): Boolean {
+        graph.appScope.launch { graph.settingsStore.update { it.copy(phoneOnly = on) } }
+        toast(service.getString(if (on) R.string.quick_done_phone_only_on else R.string.quick_done_phone_only_off))
+        return true
+    }
 
     private fun cleanupHere(app: String, on: Boolean): Boolean {
         val label = labelOf(app)

@@ -74,6 +74,10 @@
     <string name="quick_off_cleanup_off_here">Cleanup is off in this app</string>
     <string name="quick_off_command">Not for a voice command</string>
     <string name="quick_off_cannot_pause">This speech recognition can\'t pause</string>
+    <string name="quick_off_no_phone_model">No model on this phone. Download one under Speech recognition → Parakeet.</string>
+    <string name="quick_done_phone_only_on">Now on this phone only. Your server stays set up.</string>
+    <string name="quick_done_phone_only_off">Now using the server again.</string>
+    <string name="toast_phone_only_no_model">No speech model on this phone. Download one under Speech recognition.</string>
     <string name="toast_unexpected">Something went wrong. See Diagnostics for details.</string>
     <string name="toast_recording_not_recovered">The recording could not be opened and was deleted.</string>
     <string name="toast_unexpected_try_again">Something went wrong. Hold the bubble and choose Try again.</string>
@@ -94,7 +98,9 @@
     <string name="fallback_block_picked_removed">The speech recognition picked to step in was removed. Pick another.</string>
     <string name="fallback_block_picked_removed_note">The speech recognition picked to step in was removed. Choose another under When the server fails.</string>
     <string name="fallback_block_less_private">%1$s doesn\'t step in: less private. Pick another.</string>
+    <string name="fallback_block_not_on_phone">%1$s doesn\'t step in: not on this phone.</string>
     <string name="fallback_block_less_private_note">%1$s is less private and does not step in. Choose another under When the server fails.</string>
+    <string name="fallback_block_not_on_phone_note">%1$s is not on this phone and does not step in while \"Recognize on this phone only\" is on. Choose a model on this phone under When the server fails.</string>
     <string name="fallback_block_not_downloaded">%1$s isn\'t downloaded. Download it under Speech recognition.</string>
     <string name="fallback_block_not_downloaded_note">%1$s is not downloaded. Download it under Speech recognition.</string>
     <string name="fallback_block_failed">%1$s failed on this phone too: %2$s</string>

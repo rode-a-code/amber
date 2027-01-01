@@ -81,6 +81,22 @@ class FallbackBlockTest {
     }
 
     @Test
+    fun `on this phone only, a picked server or Android's own is named as not on the phone`() {
+        val android = EngineConfig.fromPreset(EnginePresets.ANDROID_ON_DEVICE)
+        val outOfMemory = SttFailure(Problem.OutOfMemory, "parakeet: out of memory")
+        fun onPhoneOnly(picked: String) = settings(parakeet, whisper, groq, android, fallback = FallbackSettings(FallbackMode.ENGINE, picked)).copy(phoneOnly = true)
+        assertEquals(FallbackBlock.NotOnPhone(groq), FallbackBlock.noneLeft(onPhoneOnly(groq.id), parakeet, outOfMemory, trustOf))
+        assertEquals(FallbackBlock.NotOnPhone(android), FallbackBlock.noneLeft(onPhoneOnly(android.id), parakeet, outOfMemory, trustOf))
+        assertEquals(FallbackBlock.NotOnPhone(groq), FallbackBlock.picked(onPhoneOnly(groq.id), parakeet, trustOf))
+        // A model on the phone picked: no block, as before.
+        assertNull(FallbackBlock.noneLeft(onPhoneOnly(whisper.id), parakeet, outOfMemory, trustOf))
+        // With no other model on the phone, that is the reason - not Android's own, which is there.
+        assertEquals(FallbackBlock.NoPhoneModel, FallbackBlock.noneLeft(settings(parakeet, android).copy(phoneOnly = true), parakeet, outOfMemory, trustOf))
+        // Off, Android's own on the phone counts again.
+        assertNull(FallbackBlock.noneLeft(settings(parakeet, android, fallback = FallbackSettings(FallbackMode.ENGINE, android.id)), parakeet, outOfMemory, trustOf))
+    }
+
+    @Test
     fun `a model not downloaded, too big for memory or prepared and failed is named before the try`() {
         val both = settings(groq, parakeet, whisper)
         assertEquals(
@@ -121,6 +137,7 @@ class FallbackBlockTest {
         assertEquals("picked fallback gone removed", FallbackBlock.PickedRemoved("gone").line())
         assertEquals("picked fallback (none) removed", FallbackBlock.PickedRemoved("").line())
         assertTrue(FallbackBlock.PickedLessPrivate(groq).line().contains("picked fallback ${groq.id} is less private"))
+        assertTrue(FallbackBlock.NotOnPhone(groq).line().contains("picked fallback ${groq.id} is not on the phone"))
         assertTrue(FallbackBlock.NotDownloaded(parakeet).line().contains("fallback ${parakeet.id}: model not downloaded"))
         assertTrue(FallbackBlock.TooBigForMemory(parakeet).line().contains("fallback ${parakeet.id}: too big for the phone's memory"))
         assertTrue(FallbackBlock.PreparedFailed(parakeet, Problem.OutOfMemory).line().contains("fallback ${parakeet.id}, prepared on the phone, failed: OutOfMemory"))

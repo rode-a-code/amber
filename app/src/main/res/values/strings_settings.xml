@@ -49,6 +49,9 @@
     <string name="recognition_switched">%1$s is in use now</string>
     <string name="recognition_kept">%1$s stays in use. The better model won\'t be downloaded.</string>
     <string name="recognition_cleanup_only">Only used for the cleanup</string>
+    <string name="phone_only">Recognize on this phone only</string>
+    <string name="phone_only_note">Your server stays set up. Turn this off to use it again.</string>
+    <string name="phone_only_no_model_note">Download a speech model first</string>
     <string name="recording_ending">Ending</string>
     <string name="recording_auto_stop">Stop on silence</string>
     <string name="recording_auto_stop_note">When off, recording runs until you tap again</string>
@@ -198,7 +201,7 @@
     <string name="quick_menu_empty">Empty</string>
     <string name="quick_menu_in_use">In use: %1$s</string>
     <string name="quick_menu_swap_note">Choosing an action that\'s already in use swaps the two places.</string>
-    <string name="quick_menu_fixed">While you dictate, the menu always shows Cancel, No cleanup, Start over and Pause.</string>
+    <string name="quick_menu_fixed">While you dictate, the menu always shows Cancel, No cleanup, Start over and Pause. The fifth place always switches between this phone and the server.</string>
     <string name="quick_menu_reset">Reset to default</string>
     <string name="recording_sounds">Sound at start and stop</string>
     <string name="recording_sounds_note">A short, quiet tone when recording starts and stops</string>

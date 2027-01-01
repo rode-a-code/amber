@@ -20,6 +20,7 @@ import java.io.IOException
 import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -47,6 +48,13 @@ class OkHttpTransport(
     /** Whatever client is passed in: plain http to the internet stays refused. */
     internal val client: OkHttpClient =
         if (client.networkInterceptors.any { it is CleartextGuard }) client else client.newBuilder().guardCleartext().build()
+
+    /**
+     * A live body has no read timeout of its own: it can take a long recording while being made,
+     * and its answer may come long after - [app.amethyst.core.engine.LiveDictation] waits for
+     * the answer under its own deadline.
+     */
+    private val liveClient: OkHttpClient by lazy { client.newBuilder().readTimeout(0, TimeUnit.MILLISECONDS).build() }
 
     /**
      * A client for model downloads that shares this one's connection pool and threads. Its
@@ -98,15 +106,24 @@ class OkHttpTransport(
      * Runs the call asynchronously so a cancelled coroutine cancels it - a stopped dictation
      * stops uploading, and a caller's timeout really ends the request - and bounds the whole
      * call by [HttpRequest.timeoutMs].
+     *
+     * A [HttpBody.Live] is bounded by nothing here: the body ends when its owner closes it,
+     * however long the recording runs, and the owner gives up on the answer itself. Its queue
+     * is aborted on every end of the call - a writer blocked on it would else never return.
      */
     override suspend fun execute(request: HttpRequest): HttpResponse {
+        val live = request.body as? HttpBody.Live
         val call = clientFor(request).newCall(toOkRequest(request))
-        call.timeout().timeout(request.timeoutMs, TimeUnit.MILLISECONDS)
+        if (live == null) call.timeout().timeout(request.timeoutMs, TimeUnit.MILLISECONDS)
         return suspendCancellableCoroutine { continuation ->
-            continuation.invokeOnCancellation { call.cancel() }
+            continuation.invokeOnCancellation {
+                call.cancel()
+                live?.abort()
+            }
             call.enqueue(
                 object : Callback {
                     override fun onFailure(call: Call, e: IOException) {
+                        live?.abort()
                         continuation.resumeWithException(e)
                     }
 
@@ -122,6 +139,9 @@ class OkHttpTransport(
                                 )
                             }
                         }
+                        // The answer is in: a writer still at the body - the server refused before
+                        // the recording ended - is woken and let go.
+                        live?.abort()
                         result.fold(continuation::resume, continuation::resumeWithException)
                     }
                 },
@@ -134,14 +154,14 @@ class OkHttpTransport(
      * byte meanwhile: the client's read timeout would end that wait long before the request's
      * own limit - five minutes of audio on a PC's CPU take longer than two. A request allowed
      * more than the read timeout may wait silently for as long as it is allowed; the call
-     * timeout still bounds it. Same pool and threads, only the timeout differs.
+     * timeout still bounds it. Same pool and threads, only the timeout differs. A live body has
+     * no read timeout at all: the caller waits for the answer under its own deadline.
      */
-    internal fun clientFor(request: HttpRequest): OkHttpClient =
-        if (request.timeoutMs <= client.readTimeoutMillis) {
-            client
-        } else {
-            client.newBuilder().readTimeout(request.timeoutMs, TimeUnit.MILLISECONDS).build()
-        }
+    internal fun clientFor(request: HttpRequest): OkHttpClient = when {
+        request.body is HttpBody.Live -> liveClient
+        request.timeoutMs <= client.readTimeoutMillis -> client
+        else -> client.newBuilder().readTimeout(request.timeoutMs, TimeUnit.MILLISECONDS).build()
+    }
 
     /**
      * The body, refused beyond [MAX_RESPONSE_BYTES]: a transcript or a cleanup reply is a few
@@ -172,6 +192,7 @@ class OkHttpTransport(
         val body = when (val b = request.body) {
             null -> null
             is HttpBody.Bytes -> b.bytes.toRequestBody(b.contentType.toMediaType())
+            is HttpBody.Live -> liveBody(b)
             is HttpBody.Multipart -> MultipartBody.Builder()
                 .setType(MultipartBody.FORM)
                 .apply {
@@ -203,13 +224,46 @@ class OkHttpTransport(
                 .build()
         }
 
-        val counted = body?.let { b -> request.onUpload?.let { CountingBody(b, it) } } ?: body
+        // A live body reports its own progress; nothing counts it.
+        val counted = body?.let { b -> request.onUpload?.takeIf { b !is LiveBody }?.let { CountingBody(b, it) } } ?: body
         return Request.Builder()
             .url(request.url)
             .method(request.method, counted)
             .apply { request.headers.forEach { (name, value) -> header(name, value) } }
             .build()
     }
+
+    /**
+     * [body] as [HttpBody.Live]'s writer: every chunk flushed as it comes, so the server has
+     * it while the recording goes on, and [HttpBody.Live.progress] told of each. No length
+     * (chunked, or HTTP/2 data frames); one shot - never retried on a fresh connection, where
+     * a second write would begin the stream again - and a second [writeTo] anyway is refused.
+     */
+    private class LiveBody(private val body: HttpBody.Live) : RequestBody() {
+        private val written = AtomicBoolean(false)
+
+        override fun contentType() = body.contentType.toMediaType()
+
+        override fun contentLength() = -1L
+
+        override fun isOneShot() = true
+
+        override fun writeTo(sink: BufferedSink) {
+            if (!written.compareAndSet(false, true)) throw IOException("a live body is written once")
+            var flushed = 0L
+            while (true) {
+                val chunk = body.take() ?: break
+                sink.write(chunk)
+                sink.flush()
+                flushed += chunk.size
+                body.flushed(flushed, done = false)
+            }
+            sink.flush()
+            body.flushed(flushed, done = true)
+        }
+    }
+
+    private fun liveBody(body: HttpBody.Live): RequestBody = LiveBody(body)
 
     /**
      * [body] as it is, telling [onUpload] the bytes written so far. A retried request writes

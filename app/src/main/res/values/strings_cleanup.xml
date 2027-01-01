@@ -76,7 +76,7 @@
     <string name="limits_longest">Longest dictation</string>
     <string name="seconds">%1$d s</string>
     <string name="chunking">Recognize while you speak</string>
-    <string name="chunking_note">Only for speech recognition on this phone</string>
+    <string name="chunking_note">Long dictations are recognized in parts while you speak, on this phone and on your own sayEmber server</string>
     <string name="styles_your_apps">Your apps</string>
     <string name="styles_note_cleanup">Each app gets the text in its own style</string>
     <string name="styles_note_own">Only apps with their own cleanup model are cleaned up</string>

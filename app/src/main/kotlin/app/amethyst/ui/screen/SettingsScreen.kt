@@ -248,13 +248,16 @@ internal fun ThemeDialog(current: ThemeMode, onChange: (ThemeMode) -> Unit, onDi
 /**
  * Who turns the voice into text: the engines, grouped by where they send your voice, each with
  * the wait measured here. The row picks the active one; its button opens the details. Cleanup
- * and the fallback have their own pages.
+ * and the fallback have their own pages. On top, the switch that keeps every dictation on this
+ * phone whatever is active - it needs a model downloaded on the phone ([phoneModelReady]).
  */
 @Composable
 fun RecognitionScreen(
     settings: AmethystSettings,
     hasKeyFor: (String?) -> Boolean,
     medianWaitMs: Map<String, Long>,
+    /** A speech model is downloaded on the phone: "on this phone only" can be switched on. */
+    phoneModelReady: Boolean,
     onUpdateSettings: ((AmethystSettings) -> AmethystSettings) -> Unit,
     onOpenEngine: (String) -> Unit,
     /** To the page of who steps in when the server fails ([FallbackScreen]). */
@@ -300,6 +303,16 @@ fun RecognitionScreen(
     }
 
     SubPage(modifier) {
+        SectionCard(title = null) {
+            // Off stays possible without a model: only on needs one.
+            ToggleRow(
+                label = stringResource(R.string.phone_only),
+                description = stringResource(if (settings.phoneOnly || phoneModelReady) R.string.phone_only_note else R.string.phone_only_no_model_note),
+                checked = settings.phoneOnly,
+                onChange = { on -> onUpdateSettings { it.copy(phoneOnly = on) } },
+                enabled = settings.phoneOnly || phoneModelReady,
+            )
+        }
         val groups = settings.engines.groupBy { it.trustLevelForDisplay() }
         listOf(
             TrustLevel.ON_DEVICE,

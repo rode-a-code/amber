@@ -33,9 +33,18 @@ data class AmberCatalog(
      * alone for an Amber that names none.
      */
     val audio: List<String> = listOf(AUDIO_WAV),
+    /**
+     * Whether it takes a recording while it is made (`POST /v1/audio/live`, `amber.live`): the
+     * app streams to it instead of uploading at the stop - only with Opus ([takesLive]), and
+     * only servers whose list says so ([AmberCatalogs.isLive]).
+     */
+    val live: Boolean = false,
 ) {
     /** Whether a recording may go up as Ogg Opus instead of WAV. */
     val takesOpus: Boolean get() = AUDIO_OPUS in audio
+
+    /** Whether a recording may go out to it while it is made: it said so, and takes Opus. */
+    val takesLive: Boolean get() = live && takesOpus
 
     /**
      * "sayEmber PC" or "sayEmber Server"; a service only a later one knows is plain "sayEmber".
@@ -101,6 +110,7 @@ data class AmberCatalog(
                 speech = byKind.getValue(SPEECH),
                 cleanup = byKind.getValue(CLEANUP),
                 audio = audioFormats(amber),
+                live = (amber["live"] as? JsonPrimitive)?.booleanOrNull == true,
             )
         }
 
@@ -241,6 +251,26 @@ object AmberCatalogs {
      */
     fun isAmber(settings: AmethystSettings, engine: EngineConfig): Boolean =
         isCandidate(engine) && settings.catalogFor(engine) != null
+
+    /**
+     * Whether [engine] streams its recordings to its Amber server while they are made: an own
+     * server whose stored list (from the address it points at now) says it takes that
+     * ([AmberCatalog.takesLive]). The app streams only to a server that advertises it.
+     */
+    fun isLive(settings: AmethystSettings, engine: EngineConfig): Boolean =
+        isCandidate(engine) && settings.catalogFor(engine)?.takesLive == true
+
+    /**
+     * [engineId]'s server at [baseUrl] answered the live route with 404 or 405 although its
+     * list offered it: its stored list keeps everything but live, so recordings go up whole
+     * until the list is fetched again and replaces it. Returns [settings] itself when there is
+     * nothing to change - an address the engine has left, a list without live.
+     */
+    fun liveRefused(settings: AmethystSettings, engineId: String, baseUrl: String): AmethystSettings {
+        val stored = settings.serverCatalogs[engineId] ?: return settings
+        if (!stored.isFor(baseUrl) || !stored.live) return settings
+        return settings.copy(serverCatalogs = settings.serverCatalogs + (engineId to stored.copy(live = false)))
+    }
 
     /**
      * How [engine] may compress its recordings: with [encoder], when it is an own server whose
