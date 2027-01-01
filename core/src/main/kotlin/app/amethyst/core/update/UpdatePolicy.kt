@@ -3,15 +3,19 @@ package app.amethyst.core.update
 import app.amethyst.core.settings.UpdateConsent
 import app.amethyst.core.settings.UpdateSettings
 
-/** A release newer than the installed Amber: "0.24.0" and the page to get it from. */
-data class UpdateNotice(val version: String, val url: String)
+/**
+ * A release newer than the installed Amber: "0.24.0", the page to get it from, and the APK when
+ * the release carries one that can be downloaded and installed.
+ */
+data class UpdateNotice(val version: String, val url: String, val apk: ReleaseApk? = null)
 
 /**
- * When the update check runs and what its result shows. It runs at most once a day, when
- * Amber's screen opens or the accessibility service connects - no scheduled jobs, alarms or
- * wake locks - and only on the GitHub build after the user said yes. A failed check is silent: it
- * waits for the next due time - an hour after no answer at all, a day after an answer - and
- * shows only as "failed" on the Updates page.
+ * When the update check runs and what its result shows. The check on screen runs at most once a
+ * day, when Amber's screen opens or the accessibility service connects, and only on the GitHub
+ * build after the user said yes. With automatic installs on, an idle JobScheduler job checks
+ * about every 12 hours and installs the release. A failed check is silent: it waits for the next
+ * due time - an hour after no answer at all, a day after an answer - and shows only as "failed"
+ * on the Updates page.
  */
 object UpdatePolicy {
     const val INTERVAL_MS = 24 * 60 * 60 * 1000L
@@ -45,6 +49,11 @@ object UpdatePolicy {
             lastCheckOffline = false,
             latestVersion = outcome.release.version.toString(),
             latestUrl = outcome.release.url,
+            latestApkUrl = outcome.release.apk?.url,
+            latestApkSize = outcome.release.apk?.size,
+            latestApkSha256 = outcome.release.apk?.sha256,
+            // A newer APK is tried again; the same refused one stays refused for the idle job.
+            skippedApkSha256 = updates.skippedApkSha256?.takeIf { it == outcome.release.apk?.sha256 },
         )
         is UpdateFetch.NoAnswer -> updates.copy(lastCheckedAt = now, lastCheckFailed = true, lastCheckOffline = true)
         is UpdateFetch.Failed -> updates.copy(lastCheckedAt = now, lastCheckFailed = true, lastCheckOffline = false)
@@ -60,7 +69,37 @@ object UpdatePolicy {
         val latest = AppVersion.parse(updates.latestVersion) ?: return null
         val current = AppVersion.parse(installed) ?: return null
         if (latest <= current) return null
-        return UpdateNotice(latest.toString(), updates.latestUrl?.takeIf { it.isNotBlank() } ?: GithubReleases.RELEASES_URL)
+        return UpdateNotice(
+            latest.toString(),
+            updates.latestUrl?.takeIf { it.isNotBlank() } ?: GithubReleases.RELEASES_URL,
+            storedApk(updates),
+        )
+    }
+
+    /** The APK stored with the found release, only when all three parts are there and look sound. */
+    private fun storedApk(updates: UpdateSettings): ReleaseApk? {
+        val prefix = "https://github.com/${GithubReleases.REPOSITORY}/releases/download/"
+        val url = updates.latestApkUrl?.takeIf { it.startsWith(prefix) } ?: return null
+        val size = updates.latestApkSize?.takeIf { it > 0 } ?: return null
+        val sha = updates.latestApkSha256
+            ?.takeIf { it.length == 64 && it.all { char -> char in '0'..'9' || char in 'a'..'f' || char in 'A'..'F' } }
+            ?: return null
+        return ReleaseApk(url, size, sha)
+    }
+
+    /** Whether the idle job should check, download and install updates by itself. */
+    fun installsAutomatically(channel: ReleaseChannel, updates: UpdateSettings): Boolean =
+        channel.checksForUpdates && updates.isOn && updates.installAutomatically
+
+    /**
+     * [notice] when the idle job may install it: automatic mode is on and its APK is not the one
+     * a user declined or Android failed to install before. The Updates page's button still works.
+     */
+    fun automaticInstall(channel: ReleaseChannel, updates: UpdateSettings, notice: UpdateNotice?): UpdateNotice? {
+        if (!installsAutomatically(channel, updates)) return null
+        if (notice == null) return null
+        val apk = notice.apk ?: return null
+        return notice.takeUnless { apk.sha256 == updates.skippedApkSha256 }
     }
 
     /**

@@ -6,6 +6,7 @@ import app.amethyst.core.settings.UpdateSettings
 import app.amethyst.core.update.AppVersion
 import app.amethyst.core.update.GithubReleases
 import app.amethyst.core.update.LatestRelease
+import app.amethyst.core.update.ReleaseApk
 import app.amethyst.core.update.ReleaseChannel
 import app.amethyst.core.update.UpdateFetch
 import app.amethyst.core.update.UpdateNotice
@@ -119,6 +120,53 @@ class GithubReleasesTest {
     fun `the latest release gives its version, page and name`() {
         val parsed = assertNotNull(GithubReleases.parse(release))
         assertEquals(LatestRelease(AppVersion(0, 24, 0), page, "Amber 0.24.0"), parsed)
+        assertNull(parsed.apk, "an asset without address, size or digest is no APK")
+    }
+
+    private fun withAssets(assets: String) =
+        """{"tag_name":"v0.24.0","html_url":"$page","name":"Amber 0.24.0","assets":[$assets]}"""
+
+    @Test
+    fun `one apk asset of this repository is read with its url, size and sha-256`() {
+        val url = "https://github.com/$repo/releases/download/v0.24.0/sayEmber-0.24.0.apk"
+        val digest = "0123456789abcdef".repeat(4)
+        val apk = """{"name":"sayEmber-0.24.0.apk","browser_download_url":"$url","size":1234567,"digest":"sha256:$digest"}"""
+        val other = """{"name":"checksums.txt","browser_download_url":"https://github.com/$repo/releases/download/v0.24.0/checksums.txt","size":12,"digest":"sha256:${"0".repeat(64)}"}"""
+        val parsed = assertNotNull(GithubReleases.parse(withAssets("$other,$apk")))
+        assertEquals(LatestRelease(AppVersion(0, 24, 0), page, "Amber 0.24.0", ReleaseApk(url, 1234567, digest)), parsed)
+    }
+
+    @Test
+    fun `anything else about the apk asset leaves the release without one`() {
+        val defaultUrl = "https://github.com/$repo/releases/download/v0.24.0/amber.apk"
+        val defaultDigest = "a".repeat(64)
+        fun apk(
+            url: String = "https://github.com/rode-a-code/amber/releases/download/v0.24.0/amber.apk",
+            size: String = "123",
+            digest: String? = "sha256:" + "a".repeat(64),
+        ): String {
+            val digestField = if (digest == null) "" else ",\"digest\":\"$digest\""
+            return """{"name":"amber.apk","browser_download_url":"$url","size":$size$digestField}"""
+        }
+        for (assets in listOf(
+            "",
+            """{"name":"amber.apk"}""",
+            apk(url = "https://github.com/someone/else/releases/download/v0.24.0/amber.apk"),
+            apk(url = "https://evil.example/$repo/releases/download/v0.24.0/amber.apk"),
+            apk(url = "http://github.com/$repo/releases/download/v0.24.0/amber.apk"),
+            apk(digest = null),
+            apk(digest = "sha256:abc"),
+            apk(digest = "sha256:${"g".repeat(64)}"),
+            apk(digest = "md5:$defaultDigest"),
+            apk(size = "0"),
+            apk(size = "-1"),
+            apk(size = "\"123\""),
+            apk() + "," + apk(),
+            apk() + "," + """{"name":"other.apk","browser_download_url":"$defaultUrl","size":1,"digest":"sha256:$defaultDigest"}""",
+        )) {
+            val parsed = assertNotNull(GithubReleases.parse(withAssets(assets)), assets)
+            assertNull(parsed.apk, assets)
+        }
     }
 
     @Test
@@ -233,6 +281,7 @@ class UpdatePolicyTest {
     private val day = 24 * hour
     private val now = 1_800_000_000_000L
     private val github = ReleaseChannel.GITHUB
+    private val repo = GithubReleases.REPOSITORY
     /** A release page of the fork's repository. */
     private val page = "${GithubReleases.RELEASES_URL}/tag/v0.24.0"
     private val found = UpdateFetch.Found(LatestRelease(AppVersion(0, 24, 0), page, "Amber 0.24.0"))
@@ -278,6 +327,7 @@ class UpdatePolicyTest {
         assertFalse(checked.lastCheckFailed)
         assertEquals("0.24.0", checked.latestVersion)
         assertEquals(page, checked.latestUrl)
+        assertNull(checked.latestApkUrl)
 
         val failed = UpdatePolicy.afterCheck(checked, UpdateFetch.Failed("HTTP 403"), now + day)
         assertEquals(now + day, failed.lastCheckedAt)
@@ -308,6 +358,59 @@ class UpdatePolicyTest {
         assertFalse(back.lastCheckFailed)
         assertFalse(back.lastCheckOffline)
         assertFalse(UpdatePolicy.isDue(github, back, now + 3 * hour))
+    }
+
+    @Test
+    fun `the apk of a found release is stored and offered until a newer release replaces it`() {
+        val apk = ReleaseApk("https://github.com/$repo/releases/download/v0.24.0/amber.apk", 1234, "b".repeat(64))
+        val withApk = UpdateFetch.Found(LatestRelease(AppVersion(0, 24, 0), page, "Amber 0.24.0", apk))
+        val seen = UpdatePolicy.afterCheck(UpdateSettings(), withApk, now)
+        assertEquals(apk.url, seen.latestApkUrl)
+        assertEquals(apk.size, seen.latestApkSize)
+        assertEquals(apk.sha256, seen.latestApkSha256)
+        assertEquals(UpdateNotice("0.24.0", page, apk), UpdatePolicy.available(github, seen, "0.23.0"))
+        // A failure keeps what was found; a release without an APK clears it.
+        val failed = UpdatePolicy.afterCheck(seen, UpdateFetch.NoAnswer("offline"), now + hour)
+        assertEquals(apk, UpdatePolicy.available(github, failed, "0.23.0")?.apk)
+        val replaced = UpdatePolicy.afterCheck(seen, UpdateFetch.Found(LatestRelease(AppVersion(0, 24, 1), page, null)), now + day)
+        assertNull(replaced.latestApkUrl)
+        assertNull(replaced.latestApkSize)
+        assertNull(replaced.latestApkSha256)
+        assertNull(UpdatePolicy.available(github, replaced, "0.23.0")?.apk)
+    }
+
+    @Test
+    fun `automatic installs need the GitHub build, the check on and the switch on`() {
+        val on = UpdateSettings(consent = UpdateConsent.YES, installAutomatically = true)
+        assertTrue(UpdatePolicy.installsAutomatically(github, on))
+        assertFalse(UpdatePolicy.installsAutomatically(github, on.copy(installAutomatically = false)))
+        assertFalse(UpdatePolicy.installsAutomatically(github, on.copy(consent = UpdateConsent.NO)))
+        assertFalse(UpdatePolicy.installsAutomatically(ReleaseChannel.OTHER, on))
+    }
+
+    @Test
+    fun `a refused apk is skipped by the idle job but still offered by the button`() {
+        val apk = ReleaseApk("https://github.com/$repo/releases/download/v0.24.0/amber.apk", 1234, "c".repeat(64))
+        val found = UpdateFetch.Found(LatestRelease(AppVersion(0, 24, 0), page, "Amber 0.24.0", apk))
+        val seen = UpdatePolicy.afterCheck(UpdateSettings(installAutomatically = true), found, now)
+        val notice = assertNotNull(UpdatePolicy.available(github, seen, "0.23.0"))
+        assertEquals(notice, UpdatePolicy.automaticInstall(github, seen, notice))
+
+        val skipped = seen.copy(skippedApkSha256 = apk.sha256)
+        assertNull(UpdatePolicy.automaticInstall(github, skipped, notice))
+        assertEquals(notice, UpdatePolicy.available(github, skipped, "0.23.0"), "the manual button still installs it")
+        assertNull(UpdatePolicy.automaticInstall(github, seen.copy(installAutomatically = false), notice))
+
+        // The same release checked again keeps the refusal; a new APK clears it.
+        val again = UpdatePolicy.afterCheck(skipped, found, now + hour)
+        assertEquals(apk.sha256, again.skippedApkSha256)
+        val newerApk = ReleaseApk("https://github.com/$repo/releases/download/v0.25.0/amber.apk", 1234, "d".repeat(64))
+        val newer = UpdatePolicy.afterCheck(
+            skipped,
+            UpdateFetch.Found(LatestRelease(AppVersion(0, 25, 0), page, null, newerApk)),
+            now + day,
+        )
+        assertNull(newer.skippedApkSha256)
     }
 
     @Test

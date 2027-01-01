@@ -129,10 +129,18 @@ fun StatsScreen(
                 label = stringResource(R.string.stats_typing_speed),
                 valueText = pluralStringResource(R.plurals.words_a_minute, settings.stats.typingWpm, settings.stats.typingWpm),
                 value = settings.stats.typingWpm,
-                range = 20..80,
+                range = 20..200,
                 step = 5,
                 onChange = { wpm -> onUpdateSettings { it.copy(stats = it.stats.copy(typingWpm = wpm)) } },
             )
+            // The answer to the slider, right under it: both sides, so a zero explains itself.
+            if (stats != null && !stats.isEmpty) {
+                ValueRow(stringResource(R.string.stats_typing_would), formatMinutes(stats.minutesTypingTotal))
+                ValueRow(stringResource(R.string.stats_speaking_took), formatMinutes(stats.minutesSpentTotal))
+                ValueRow(stringResource(R.string.stats_saved_today), formatMinutes(stats.minutesSavedToday))
+                ValueRow(stringResource(R.string.stats_saved_total), formatMinutes(stats.minutesSavedTotal))
+                if (stats.minutesSpentTotal >= stats.minutesTypingTotal) Hint(stringResource(R.string.stats_saved_none))
+            }
         }
 
         if (stats != null && !stats.isEmpty) DangerAction(stringResource(R.string.stats_clear)) { confirmClear = true }

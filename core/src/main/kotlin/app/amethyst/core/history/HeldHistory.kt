@@ -59,6 +59,10 @@ class HeldHistory(
 
     private val pending = mutableListOf<Op>()
 
+    /** Whether anything still waits in memory for the phone to be unlocked ([flush]). */
+    @Synchronized
+    fun hasPending(): Boolean = pending.isNotEmpty()
+
     /** Writes what was held while the phone was locked, in order; nothing while it still is. */
     @Synchronized
     fun flush() {

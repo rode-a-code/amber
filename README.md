@@ -343,7 +343,9 @@ once in `GithubReleases.kt`), without an account or any ID.
 GitHub sees the IP address, that sayEmber asks, and its version - nothing else is sent. A check
 that got no answer at all (offline, a timeout) is tried again after an hour. A newer
 release shows as one notification and as a card on the home screen, both leading to its
-release page; downloading and installing stay up to you. Switch the check off under
+Updates page (or the release page when the release carries no APK), where sayEmber can
+download and install it; with "Install updates automatically" on, an idle job does the same
+about every 12 hours. Switch the check off under
 Settings → About sayEmber → Updates. A build signed with any other key never checks: its updates come from
 where it was installed.
 

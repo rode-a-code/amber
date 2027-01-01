@@ -65,6 +65,15 @@ class StatsTest {
     }
 
     @Test
+    fun `a fast typist sees both sides of a saving that is nothing`() {
+        // 100 words at 100 wpm: one minute of typing; 66 s of speaking and waiting.
+        val summary = StatsSummary.of(listOf(stat(1, 100, audioMs = 60_000, waitMs = 6_000)), today = 1, typingWpm = 100)
+        assertEquals(1.0, summary.minutesTypingTotal, 0.001)
+        assertEquals(1.1, summary.minutesSpentTotal, 0.001)
+        assertEquals(0.0, summary.minutesSavedTotal)
+    }
+
+    @Test
     fun `median wait per engine`() {
         val stats = listOf(stat(1, 1, waitMs = 100), stat(1, 1, waitMs = 900), stat(1, 1, waitMs = 300), stat(1, 1, engine = "tinfoil", waitMs = 5_000))
         val summary = StatsSummary.of(stats, today = 1)

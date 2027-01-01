@@ -99,6 +99,9 @@ data class StatsSummary(
     /** Typing time the words would have taken minus the time speaking and waiting took. */
     val minutesSavedToday: Double,
     val minutesSavedTotal: Double,
+    /** The two sides of [minutesSavedTotal]: typing every word, and speaking it and waiting. */
+    val minutesTypingTotal: Double,
+    val minutesSpentTotal: Double,
     /** Words per app package, most first. */
     val wordsByApp: List<Pair<String, Int>>,
     val dictationsByTrust: Map<TrustLevel, Int>,
@@ -135,8 +138,10 @@ data class StatsSummary(
                 lastDays = (today - days + 1..today).map { d -> byDay[d].orEmpty().sumOf { it.words } },
                 totalWords = totalWords,
                 totalDictations = stats.size,
-                minutesSavedToday = saved(todays, typingWpm),
-                minutesSavedTotal = saved(stats, typingWpm),
+                minutesSavedToday = max(0.0, typing(todays, typingWpm) - spent(todays)),
+                minutesSavedTotal = max(0.0, typing(stats, typingWpm) - spent(stats)),
+                minutesTypingTotal = typing(stats, typingWpm),
+                minutesSpentTotal = spent(stats),
                 wordsByApp = stats.filter { it.app != null }
                     .groupBy { it.app!! }
                     .map { (app, list) -> app to list.sumOf { it.words } }
@@ -153,11 +158,10 @@ data class StatsSummary(
 
         private const val MIN_AUDIO_FOR_PACE_MS = 30_000L
 
-        private fun saved(stats: List<DictationStat>, typingWpm: Int): Double = max(
-            0.0,
-            stats.sumOf { it.words } / typingWpm.coerceAtLeast(1).toDouble() -
-                stats.sumOf { it.audioMs + it.waitMs } / 60_000.0,
-        )
+        private fun typing(stats: List<DictationStat>, typingWpm: Int): Double =
+            stats.sumOf { it.words } / typingWpm.coerceAtLeast(1).toDouble()
+
+        private fun spent(stats: List<DictationStat>): Double = stats.sumOf { it.audioMs + it.waitMs } / 60_000.0
 
         private fun median(values: List<Long>): Long {
             if (values.isEmpty()) return 0

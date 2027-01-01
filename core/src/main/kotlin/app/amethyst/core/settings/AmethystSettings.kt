@@ -732,6 +732,14 @@ data class UpdateSettings(
     /** The latest release the last successful check found, and its page. */
     val latestVersion: String? = null,
     val latestUrl: String? = null,
+    /** The APK of the latest release when it had exactly one for this repository: address, bytes, SHA-256. */
+    val latestApkUrl: String? = null,
+    val latestApkSize: Long? = null,
+    val latestApkSha256: String? = null,
+    /** Whether the idle job downloads and installs new versions by itself (GitHub builds, while checking). */
+    val installAutomatically: Boolean = false,
+    /** SHA-256 of an APK whose install was declined or failed; the idle job skips that version, the button still tries. */
+    val skippedApkSha256: String? = null,
     /** The version a notification was posted for, so each version notifies once. */
     val notifiedVersion: String? = null,
     /** The version whose card on Home the user dismissed. */

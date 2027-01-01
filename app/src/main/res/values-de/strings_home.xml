@@ -80,6 +80,11 @@
     <string name="stats_time_saved">Gesparte Zeit</string>
     <string name="stats_time_saved_subtitle">Wie lange du in deinem Tempo getippt hättest, verglichen mit der Zeit fürs Sprechen und Warten</string>
     <string name="stats_typing_speed">Dein Tipptempo</string>
+    <string name="stats_typing_would">Alle Wörter tippen</string>
+    <string name="stats_speaking_took">Sprechen und Warten</string>
+    <string name="stats_saved_today">Heute gespart</string>
+    <string name="stats_saved_total">Bisher gespart</string>
+    <string name="stats_saved_none">Sprechen und Warten haben länger gedauert als Tippen in diesem Tempo.</string>
     <string name="stats_clear">Statistik löschen</string>
     <string name="stats_clear_title">Statistik löschen?</string>
     <string name="stats_clear_text">Alle Zahlen und Zeiten werden von diesem Handy gelöscht.</string>

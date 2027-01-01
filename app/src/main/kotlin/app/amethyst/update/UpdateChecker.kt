@@ -65,6 +65,27 @@ class UpdateChecker(
     /** "Check now" on the Updates page: a check whatever the time, if checks are on. */
     fun checkNow() = launch(force = true)
 
+    /**
+     * The automatic update job's check: asks GitHub now, stores what it found and returns the
+     * newer release when it carries an APK to install. Null when there is nothing to install or
+     * another check is running; the job runs again at its next period.
+     */
+    suspend fun checkForJob(): UpdateNotice? {
+        if (!running.compareAndSet(expect = false, update = true)) return null
+        try {
+            val build = identified.filterNotNull().first()
+            if (!build.channel.checksForUpdates) return null
+            val before = loaded.filterNotNull().first()
+            if (!before.updates.isOn) return null
+            val outcome = check(build)
+            if (outcome !is UpdateFetch.Found) return null
+            val after = UpdatePolicy.afterCheck(before.updates, outcome, System.currentTimeMillis())
+            return UpdatePolicy.available(build.channel, after, build.version)?.takeIf { it.apk != null }
+        } finally {
+            running.value = false
+        }
+    }
+
     private fun launch(force: Boolean) {
         scope.launch(Dispatchers.IO) {
             val build = identified.filterNotNull().first()
@@ -87,7 +108,7 @@ class UpdateChecker(
     }
 
     /** Runs only one at a time (see [launch]), so the two writes below cannot interleave with another check. */
-    private suspend fun check(build: BuildInfo) {
+    private suspend fun check(build: BuildInfo): UpdateFetch {
         val outcome = GithubReleases.fetch(transport(), build.version)
         when (outcome) {
             is UpdateFetch.Found -> Log.i(TAG, "update check: latest release ${outcome.release.version}")
@@ -104,12 +125,15 @@ class UpdateChecker(
         }
         // Installed since, or withdrawn: the old notice goes.
         if (stale) notifier.cancel()
-        val notice = notify ?: return
-        // Marked as notified only once it is posted: without the permission, or if posting
-        // fails, a later check still tells.
-        if (notifier.post(notice)) {
-            update { it.copy(updates = it.updates.copy(notifiedVersion = notice.version)) }
+        val notice = notify
+        if (notice != null) {
+            // Marked as notified only once it is posted: without the permission, or if posting
+            // fails, a later check still tells.
+            if (notifier.post(notice)) {
+                update { it.copy(updates = it.updates.copy(notifiedVersion = notice.version)) }
+            }
         }
+        return outcome
     }
 
     /**

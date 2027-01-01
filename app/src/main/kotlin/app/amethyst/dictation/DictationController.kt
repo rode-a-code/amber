@@ -793,7 +793,8 @@ class DictationController(
 
     /** A dictation's text was kept because the screen was off or locked, and nobody was told yet. */
     @Volatile
-    private var keptWhileScreenOff = false
+    var keptWhileScreenOff = false
+        private set
 
     /**
      * The screen is on again and the phone unlocked: says, once, that a dictation was kept

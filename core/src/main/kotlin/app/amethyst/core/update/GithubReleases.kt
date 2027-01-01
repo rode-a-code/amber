@@ -4,14 +4,24 @@ import app.amethyst.core.net.HttpRequest
 import app.amethyst.core.net.HttpTransport
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.longOrNull
 import java.io.IOException
 import java.net.URI
 
-/** The newest published release on GitHub: its version, its page, and its title if it has one. */
-data class LatestRelease(val version: AppVersion, val url: String, val name: String?)
+/** An APK a release offers: where it downloads from, its size in bytes and its SHA-256 in lowercase hex. */
+data class ReleaseApk(val url: String, val size: Long, val sha256: String)
+
+/** The newest published release on GitHub: its version, its page, its title if it has one, and its APK. */
+data class LatestRelease(
+    val version: AppVersion,
+    val url: String,
+    val name: String?,
+    val apk: ReleaseApk? = null,
+)
 
 /** What asking GitHub came to. */
 sealed interface UpdateFetch {
@@ -68,8 +78,35 @@ object GithubReleases {
         if (root.flag("draft") || root.flag("prerelease")) return null
         val version = AppVersion.parse(root.string("tag_name")) ?: return null
         val page = root.string("html_url")?.takeIf { it.startsWith("$RELEASES_URL/") } ?: RELEASES_URL
-        return LatestRelease(version, page, root.string("name")?.takeIf { it.isNotBlank() })
+        return LatestRelease(version, page, root.string("name")?.takeIf { it.isNotBlank() }, apk(root))
     }
+
+    /**
+     * The one `.apk` among the release's assets, when only one exists and it is a download of this
+     * repository with a positive size and a `sha256:<64 hex>` digest. Anything else - another host,
+     * a missing or malformed digest, no size, several APKs - leaves the release without an APK,
+     * and updates open the release page instead.
+     */
+    private fun apk(root: JsonObject): ReleaseApk? {
+        val assets = root["assets"] as? JsonArray ?: return null
+        val apks = assets.filterIsInstance<JsonObject>().filter { it.string("name")?.endsWith(".apk") == true }
+        val asset = apks.singleOrNull() ?: return null
+        val url = asset.string("browser_download_url")?.takeIf { it.startsWith(APK_URL_PREFIX) } ?: return null
+        val digest = asset.string("digest")
+            ?.takeIf { it.startsWith("sha256:") }
+            ?.removePrefix("sha256:")
+            ?.takeIf { it.length == SHA256_HEX_LENGTH && it.all(::isHex) }
+            ?.lowercase()
+            ?: return null
+        val size = (asset["size"] as? JsonPrimitive)?.takeIf { !it.isString }?.longOrNull?.takeIf { it > 0 } ?: return null
+        return ReleaseApk(url, size, digest)
+    }
+
+    private val APK_URL_PREFIX = "https://github.com/$REPOSITORY/releases/download/"
+
+    private const val SHA256_HEX_LENGTH = 64
+
+    private fun isHex(char: Char): Boolean = char in '0'..'9' || char in 'a'..'f' || char in 'A'..'F'
 
     /**
      * Asks GitHub for the latest release. Never throws, except to cancel. A network failure

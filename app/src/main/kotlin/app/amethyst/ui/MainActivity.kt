@@ -133,6 +133,7 @@ import app.amethyst.core.ui.Screen
 import app.amethyst.core.ui.SettingsPage
 import app.amethyst.core.update.UpdatePolicy
 import app.amethyst.data.PhoneLocales
+import app.amethyst.update.UpdateNotifier
 import app.amethyst.engine.AndroidOnDeviceEngine
 import app.amethyst.engine.FirstRunSetup
 import app.amethyst.engine.ModelDownloads
@@ -191,6 +192,12 @@ class MainActivity : ComponentActivity() {
 
     /** An app whose page the quick menu asked for, until the screens have opened it. */
     private val appPageRequest = MutableStateFlow<String?>(null)
+
+    /** A new-version notification's tap asked for the Updates page, until the screens have opened it. */
+    private val updatesRequest = MutableStateFlow(false)
+
+    /** Whether Android lets sayEmber install updates now; refreshed on resume. */
+    private val installPermission = MutableStateFlow(false)
 
     /** When Android's microphone question was asked, to tell an answer with a dialog from one without. */
     private var microphoneAskedAt: Long? = null
@@ -251,12 +258,14 @@ class MainActivity : ComponentActivity() {
         val graph = AmethystApp.graph(this)
         // Keystore and Tink on the IO pool now, not on the main thread when a page asks for a key.
         graph.warmSecretStore()
+        installPermission.value = packageManager.canRequestPackageInstalls()
         accessibilityTried = savedInstanceState?.getBoolean(KEY_ACCESSIBILITY_TRIED) ?: false
         // Here on the main thread, once: the first frame shows what is set up, not a moment of
         // everything missing. Every later look is off it (refreshSetup).
         takeSetup(Setup.snapshot(this, accessibilityTried))
         // Recreated (a rotation): the page asked for was opened then.
         if (savedInstanceState == null) takeAppPage(intent)
+        takeUpdatesRequest(intent)
         // The bubble's service connecting late or going away while a screen is open: Home and the
         // practice step look again at once, not only at the next return. The value at each start
         // is skipped - onResume looks then anyway.
@@ -289,6 +298,9 @@ class MainActivity : ComponentActivity() {
                         graph = graph,
                         appPage = appPageRequest.collectAsStateWithLifecycle().value,
                         onAppPageOpened = { appPageRequest.value = null },
+                        updatesRequested = updatesRequest.collectAsStateWithLifecycle().value,
+                        onUpdatesOpened = { updatesRequest.value = false },
+                        canInstallUpdate = installPermission.collectAsStateWithLifecycle().value,
                         onInstallLanguage = { tag -> installLanguage(tag) },
                         setup = setupState.collectAsStateWithLifecycle().value,
                         actions = SetupActions(
@@ -342,6 +354,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         takeAppPage(intent)
+        takeUpdatesRequest(intent)
     }
 
     override fun onResume() {
@@ -350,8 +363,12 @@ class MainActivity : ComponentActivity() {
         AmethystApp.graph(this).returnToAmber.cancel()
         // Accessibility and battery state change outside the app, in system settings.
         refreshSetup()
+        // The update permission may have been granted in Android's settings.
+        installPermission.value = packageManager.canRequestPackageInstalls()
         // Amber's screen is open: the GitHub build asks for a new release, once a day at most.
         AmethystApp.graph(this).updates.checkIfDue()
+        // Back from Android's install permission settings: a pending update goes on if it is granted.
+        AmethystApp.graph(this).updateInstaller.onResumed()
         // Back in front, the phone is surely unlocked: write what the history held meanwhile.
         AmethystApp.graph(this).flushHistory()
     }
@@ -494,6 +511,14 @@ class MainActivity : ComponentActivity() {
         Launcher.installed(this, asked)?.let { appPageRequest.value = it }
     }
 
+    /** The new-version notification's tap asked for the Updates page. */
+    private fun takeUpdatesRequest(intent: Intent?) {
+        if (intent == null || (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return
+        if (runCatching { intent.getBooleanExtra(UpdateNotifier.EXTRA_OPEN_UPDATES, false) }.getOrDefault(false) != true) return
+        runCatching { intent.removeExtra(UpdateNotifier.EXTRA_OPEN_UPDATES) }
+        updatesRequest.value = true
+    }
+
     companion object {
         private const val KEY_ACCESSIBILITY_TRIED = "accessibilityTried"
         private const val THEME_PREFS = "theme"
@@ -561,6 +586,9 @@ private fun AmethystRoot(
     actions: SetupActions,
     appPage: String?,
     onAppPageOpened: () -> Unit,
+    updatesRequested: Boolean,
+    onUpdatesOpened: () -> Unit,
+    canInstallUpdate: Boolean,
     onInstallLanguage: (String?) -> Unit,
 ) {
     // Nothing but the background until the stored settings are read: the defaults would start
@@ -570,7 +598,7 @@ private fun AmethystRoot(
         AmberBackground {}
         return
     }
-    AmethystScreens(graph, setup, actions, appPage, onAppPageOpened, onInstallLanguage, introduce = !loaded.onboardingDone)
+    AmethystScreens(graph, setup, actions, appPage, onAppPageOpened, updatesRequested, onUpdatesOpened, canInstallUpdate, onInstallLanguage, introduce = !loaded.onboardingDone)
 }
 
 @Composable
@@ -581,6 +609,10 @@ private fun AmethystScreens(
     /** An app whose page the quick menu asked for; [onAppPageOpened] once it is handled. */
     appPage: String?,
     onAppPageOpened: () -> Unit,
+    /** A new-version notification asked for the Updates page; [onUpdatesOpened] once it is handled. */
+    updatesRequested: Boolean,
+    onUpdatesOpened: () -> Unit,
+    canInstallUpdate: Boolean,
     onInstallLanguage: (String?) -> Unit,
     introduce: Boolean,
 ) {
@@ -613,6 +645,16 @@ private fun AmethystScreens(
         } != null
         if (hasPage) stack = Navigation.toAppPage(stack, appPage)
         onAppPageOpened()
+    }
+    // A new-version notification's tap: the Updates page, where the update is offered. Never out
+    // of the introduction - a fresh install has no update notice.
+    LaunchedEffect(updatesRequested, introduce) {
+        if (!updatesRequested) return@LaunchedEffect
+        if (!introduce) {
+            val base = if (stack.last() == Screen.Onboarding) Navigation.start(introduce = false) else stack
+            stack = Navigation.open(base, Screen.Page(SettingsPage.UPDATES))
+        }
+        onUpdatesOpened()
     }
     // Saved, so a trip to Android's settings that recreates the activity comes back to it.
     var step by rememberSaveable { mutableStateOf(OnboardingStep.WELCOME) }
@@ -1044,7 +1086,9 @@ private fun AmethystScreens(
                                         updateSettings { it.copy(updates = UpdatePolicy.answer(it.updates, yes)) }
                                         if (yes) graph.updates.checkIfDue()
                                     },
-                                    onDownloadUpdate = { notice -> openUrl(notice.url) },
+                                    onDownloadUpdate = { notice ->
+                                        if (notice.apk != null) open(Screen.Page(SettingsPage.UPDATES)) else openUrl(notice.url)
+                                    },
                                     onDismissUpdate = { notice ->
                                         updateSettings { it.copy(updates = it.updates.copy(dismissedVersion = notice.version)) }
                                     },
@@ -1153,6 +1197,7 @@ private fun AmethystScreens(
                                         SettingsPage.PRIVACY_POLICY -> PrivacyPolicyScreen(onOpenUrl = ::openUrl)
                                         SettingsPage.UPDATES -> {
                                             val checking by graph.updates.checking.collectAsStateWithLifecycle()
+                                            val installState by graph.updateInstaller.state.collectAsStateWithLifecycle()
                                             // "3 hours ago" moves on while the page is open.
                                             val now by produceState(System.currentTimeMillis()) {
                                                 while (true) {
@@ -1167,8 +1212,13 @@ private fun AmethystScreens(
                                                     installedVersion = info.version,
                                                     checking = checking,
                                                     now = now,
+                                                    installState = installState,
+                                                    canInstallUpdate = canInstallUpdate,
                                                     onUpdateSettings = ::updateSettings,
                                                     onCheckNow = { graph.updates.checkNow() },
+                                                    onInstall = { apk -> graph.updateInstaller.start(apk) },
+                                                    onContinueInstall = { graph.updateInstaller.continueConfirmation() },
+                                                    onRequestInstallPermission = { graph.updateInstaller.requestPermission() },
                                                     onOpenUrl = ::openUrl,
                                                 )
                                             }

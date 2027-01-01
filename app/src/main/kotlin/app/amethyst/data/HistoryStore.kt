@@ -53,6 +53,9 @@ class HistoryStore(private val context: Context) {
         held.flush()
     }
 
+    /** Whether a dictation's history entry or words still wait in memory for unlock. */
+    fun hasHeldWork(): Boolean = held.hasPending()
+
     /**
      * Keeps a dictation's text for [keep] as a text-only entry (a Try again whose entry is gone):
      * false when not kept - off, or a [deleteAll] after [ticket]. While the phone is locked the

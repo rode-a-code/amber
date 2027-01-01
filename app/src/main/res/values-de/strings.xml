@@ -16,7 +16,11 @@
     <string name="update_channel_name">Updates</string>
     <string name="update_channel_description">Wenn eine neue Version von sayEmber auf GitHub erscheint</string>
     <string name="update_available_title">sayEmber %1$s ist verfügbar</string>
-    <string name="update_available_text">Tippe, um die neue Version auf GitHub anzusehen</string>
+    <string name="update_available_text">Tippe zum Aktualisieren</string>
+    <string name="update_installed_title">sayEmber wurde auf %1$s aktualisiert</string>
+    <string name="update_installed_text">Tippe, um sayEmber zu öffnen</string>
+    <string name="update_install_title">Update bestätigen</string>
+    <string name="update_install_text">Tippe, um die Installation von sayEmber fortzusetzen</string>
 
     <string name="clipboard_fallback">Der Text ist in der Zwischenablage. Füge ihn selbst ein.</string>
     <string name="clipboard_after_lost_commit">Falls der Text fehlt, füge ihn aus der Zwischenablage ein.</string>

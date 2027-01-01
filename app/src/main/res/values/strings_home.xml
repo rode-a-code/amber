@@ -80,6 +80,11 @@
     <string name="stats_time_saved">Time saved</string>
     <string name="stats_time_saved_subtitle">Typing at your speed, compared with the time you spoke and waited</string>
     <string name="stats_typing_speed">Your typing speed</string>
+    <string name="stats_typing_would">Typing all your words</string>
+    <string name="stats_speaking_took">Speaking and waiting</string>
+    <string name="stats_saved_today">Saved today</string>
+    <string name="stats_saved_total">Saved so far</string>
+    <string name="stats_saved_none">Speaking and waiting took longer than typing at this speed would have.</string>
     <string name="stats_clear">Clear statistics</string>
     <string name="stats_clear_title">Clear statistics?</string>
     <string name="stats_clear_text">This deletes all counts and timings from this phone.</string>

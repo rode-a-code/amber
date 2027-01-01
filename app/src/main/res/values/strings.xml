@@ -18,7 +18,11 @@
     <string name="update_channel_name">Updates</string>
     <string name="update_channel_description">When a new version of sayEmber is out on GitHub</string>
     <string name="update_available_title">sayEmber %1$s is available</string>
-    <string name="update_available_text">Tap to open the release page on GitHub</string>
+    <string name="update_available_text">Tap to update</string>
+    <string name="update_installed_title">sayEmber updated to %1$s</string>
+    <string name="update_installed_text">Tap to open sayEmber</string>
+    <string name="update_install_title">Confirm the update</string>
+    <string name="update_install_text">Tap to continue installing sayEmber</string>
 
     <string name="clipboard_fallback">The text is on the clipboard. Paste it.</string>
     <string name="clipboard_after_lost_commit">If the text is missing, paste it from the clipboard.</string>

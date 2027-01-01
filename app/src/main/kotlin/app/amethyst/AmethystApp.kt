@@ -1,9 +1,11 @@
 package app.amethyst
 
+import android.app.Activity
 import android.app.ActivityManager
 import android.app.Application
 import android.content.Context
 import android.os.Build
+import android.os.Bundle
 import android.os.SystemClock
 import app.amethyst.accessibility.AmethystAccessibilityService
 import app.amethyst.accessibility.ReturnToAmber
@@ -43,6 +45,7 @@ import app.amethyst.core.settings.LogUploadSettings
 import app.amethyst.core.settings.PrivacySettings
 import app.amethyst.core.settings.EngineConfig
 import app.amethyst.core.stats.StatsSummary
+import app.amethyst.core.update.UpdatePolicy
 import app.amethyst.data.EstimateStore
 import app.amethyst.data.HistoryAudioPlayer
 import app.amethyst.data.HistoryStore
@@ -54,6 +57,7 @@ import app.amethyst.data.SettingsStore
 import app.amethyst.data.StatsStore
 import app.amethyst.data.StrategyStore
 import app.amethyst.dictation.DictationController
+import app.amethyst.dictation.DictationState
 import app.amethyst.dictation.SpoolWriter
 import app.amethyst.engine.AmberCatalogRefresher
 import app.amethyst.engine.EngineFactory
@@ -66,6 +70,8 @@ import app.amethyst.engine.SherpaRuntime
 import app.amethyst.engine.TinfoilVerifier
 import app.amethyst.engine.WhisperModelStore
 import app.amethyst.update.UpdateChecker
+import app.amethyst.update.UpdateInstaller
+import app.amethyst.update.UpdateScheduler
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -90,14 +96,35 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 
 class AmethystApp : Application() {
 
     lateinit var graph: Graph
         private set
 
+    private val startedActivities = AtomicInteger(0)
+
+    /** Whether one of sayEmber's activities is in front: only then may Android's install question open from here. */
+    val appInFront: Boolean get() = startedActivities.get() > 0
+
     override fun onCreate() {
         super.onCreate()
+        registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
+            override fun onActivityStarted(activity: Activity) {
+                startedActivities.incrementAndGet()
+            }
+
+            override fun onActivityStopped(activity: Activity) {
+                startedActivities.decrementAndGet()
+            }
+
+            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
+            override fun onActivityResumed(activity: Activity) = Unit
+            override fun onActivityPaused(activity: Activity) = Unit
+            override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
+            override fun onActivityDestroyed(activity: Activity) = Unit
+        })
         // First, so a crash while the graph is built leaves its trace too.
         val exits = ExitLog(File(noBackupFilesDir, EXITS_FILE)) { android.util.Log.w("Embersay", it) }
         exits.installCrashHandler()
@@ -112,6 +139,8 @@ class AmethystApp : Application() {
         graph.appScope.launch(Dispatchers.IO) { MicForegroundService.dropOldChannels(this@AmethystApp) }
         // A model whose load the last process died in is not loaded again before it is checked.
         graph.appScope.launch(Dispatchers.IO) { graph.checkModelsAtStart() }
+        // Updates left half-downloaded by a process Android killed go.
+        graph.appScope.launch(Dispatchers.IO) { graph.updateInstaller.clearLeftovers() }
     }
 
     /**
@@ -371,6 +400,27 @@ class Graph(
      */
     val updates = UpdateChecker(app, appScope, { httpTransport }, loadedSettings, settingsStore::update)
 
+    /**
+     * Downloads, checks and hands a GitHub release's APK to Android's installer. Lazily built so
+     * that merely building the graph opens neither the HTTP client nor the dictation state.
+     */
+    val updateInstaller: UpdateInstaller by lazy {
+        UpdateInstaller(
+            app, appScope, { httpTransport.downloadClient() },
+            dictating = {
+                val state = dictation.state.value
+                state is DictationState.Starting || state is DictationState.Listening || state is DictationState.Transcribing ||
+                    dictation.isRunning || dictation.keptWhileScreenOff || history.hasHeldWork()
+            },
+            rememberSkipped = { sha256 ->
+                settingsStore.update { it.copy(updates = it.updates.copy(skippedApkSha256 = sha256)) }
+            },
+        )
+    }
+
+    /** The JobScheduler job of "Install updates automatically". */
+    val updateScheduler = UpdateScheduler(app)
+
     /** The launcher's apps for voice commands and the app pickers, read once until a package changes. */
     val launcherList = LauncherList(app)
 
@@ -390,6 +440,13 @@ class Graph(
     init {
         appScope.launch(Dispatchers.IO) { recognitionEstimate.restore(estimateStore.load()) }
         appScope.launch(Dispatchers.IO) { moveAmberPathKeys() }
+        // "Install updates automatically": keep the idle job in step with the switch and the build;
+        // a job already pending keeps its period, and switching it off cancels it.
+        appScope.launch(Dispatchers.IO) {
+            combine(updates.build.filterNotNull(), loadedSettings.filterNotNull()) { build, settings ->
+                UpdatePolicy.installsAutomatically(build.channel, settings.updates)
+            }.distinctUntilChanged().collect { enabled -> updateScheduler.setEnabled(enabled) }
+        }
     }
 
     /**
